@@ -1,0 +1,4576 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>注意力牧场 · Gaze Farm</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+  <style>
+    :root {
+      --ink: rgba(250, 245, 235, 0.92);
+      --ink-muted: rgba(250, 245, 235, 0.46);
+      --line: rgba(250, 245, 235, 0.12);
+      --glass: rgba(9, 12, 16, 0.68);
+      --mint: #46d6a4;
+      --mint-soft: #9be7c8;
+      --iris: #c9b8ff;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000000;
+      color: var(--ink);
+      font-family: "PingFang SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #scene-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+      background:
+        radial-gradient(ellipse 34% 30% at 52% 34%, rgba(150, 104, 178, 0.105) 0%, rgba(84, 62, 128, 0.035) 46%, rgba(84, 62, 128, 0) 78%),
+        radial-gradient(ellipse 58% 62% at 48% 66%, rgba(20, 65, 45, 0.24) 0%, rgba(7, 25, 20, 0.12) 48%, rgba(0, 0, 0, 0) 80%),
+        radial-gradient(ellipse 90% 78% at 50% 48%, rgba(9, 12, 18, 0) 42%, rgba(0, 0, 0, 0.56) 100%),
+        #000000;
+    }
+
+    #skel-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    #ui-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 10;
+      transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    #ui-layer.ui-hidden {
+      opacity: 0;
+      pointer-events: none !important;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    /* Keep the opening card clean until playback actually starts. */
+    #ui-layer.prestart > *:not(#start-overlay) {
+      visibility: hidden;
+    }
+
+    /* 顶部品牌与输入模式 */
+    #top-brand {
+      position: fixed;
+      top: 26px;
+      left: 30px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      pointer-events: none;
+    }
+
+    #top-brand .brand-main {
+      font-size: 14px;
+      font-weight: 300;
+      letter-spacing: 0.28em;
+      color: rgba(250, 245, 235, 0.78);
+    }
+
+    #top-brand .brand-sub {
+      font-size: 9px;
+      letter-spacing: 0.24em;
+      color: rgba(155, 231, 200, 0.55);
+    }
+
+    #mode-chip {
+      position: fixed;
+      top: 68px;
+      left: 30px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 10.5px;
+      letter-spacing: 0.14em;
+      color: rgba(250, 245, 235, 0.54);
+      pointer-events: none;
+    }
+
+    .mode-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--mint);
+      box-shadow: 0 0 8px rgba(70, 214, 164, 0.8);
+      flex: 0 0 auto;
+    }
+
+    /* 底部聚焦 HUD：阶段、主提示与可读的专注条 */
+    #hud-shade {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 250px;
+      background: linear-gradient(to top, rgba(0, 0, 0, 0.86) 0%, rgba(0, 0, 0, 0.48) 38%, rgba(0, 0, 0, 0) 100%);
+      pointer-events: none;
+    }
+
+    #focus-bar-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    #focus-bar-track {
+      width: min(320px, 52vw);
+      height: 2.5px;
+      border-radius: 999px;
+      background: rgba(250, 245, 235, 0.13);
+      position: relative;
+      overflow: hidden;
+    }
+
+    #focus-bar-fill {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 0%;
+      background: linear-gradient(to right, #46d6a4 0%, #3fa9e8 38%, #c9b8ff 76%, #fff4dc 100%);
+      transition: width 0.08s linear;
+    }
+
+    #focus-bar-label {
+      font-size: 11px;
+      letter-spacing: 0.22em;
+      color: rgba(250, 245, 235, 0.58);
+      writing-mode: horizontal-tb;
+    }
+
+    /* 右上角静谧控制组 */
+    #top-controls {
+      position: fixed;
+      top: 26px;
+      right: 30px;
+      display: flex;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    #top-controls button {
+      background: rgba(10, 13, 18, 0.5);
+      color: rgba(250, 245, 235, 0.76);
+      border: 1px solid rgba(250, 245, 235, 0.16);
+      border-radius: 999px;
+      padding: 7px 15px;
+      font-size: 12px;
+      letter-spacing: 0.1em;
+      cursor: pointer;
+      backdrop-filter: blur(12px);
+      transition: border-color 0.25s ease, color 0.25s ease, background 0.25s ease;
+    }
+
+    #top-controls button:hover {
+      border-color: rgba(70, 214, 164, 0.45);
+      background: rgba(70, 214, 164, 0.1);
+      color: var(--ink);
+    }
+
+    /* 粒子参数抽屉 */
+    #control-panel {
+      position: fixed;
+      top: 68px;
+      right: 30px;
+      width: 232px;
+      background: var(--glass);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 16px 18px;
+      pointer-events: auto;
+      backdrop-filter: blur(16px);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .panel-title {
+      font-size: 10px;
+      letter-spacing: 0.26em;
+      color: var(--ink-muted);
+      padding-bottom: 6px;
+      border-bottom: 1px solid rgba(250, 245, 235, 0.08);
+    }
+
+    #control-panel label {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      color: rgba(250, 245, 235, 0.72);
+    }
+
+    #control-panel label span {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    #control-panel label b {
+      font-weight: 400;
+      color: var(--mint-soft);
+      font-variant-numeric: tabular-nums;
+      font-size: 11px;
+    }
+
+    #control-panel input[type="range"] {
+      width: 100%;
+      height: 2px;
+      accent-color: var(--mint);
+      cursor: pointer;
+    }
+
+    .ghost-btn {
+      margin-top: 2px;
+      padding: 7px 10px;
+      background: transparent;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      color: var(--ink-muted);
+      font-size: 11px;
+      letter-spacing: 0.12em;
+      cursor: pointer;
+      transition: border-color 0.2s ease, color 0.2s ease;
+    }
+
+    .ghost-btn:hover {
+      border-color: rgba(250, 245, 235, 0.32);
+      color: var(--ink);
+    }
+
+    /* 底部阶段交互提示胶囊 */
+    #prompt-wrap {
+      position: fixed;
+      bottom: 22px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 9px;
+      width: min(680px, calc(100vw - 48px));
+      pointer-events: none;
+    }
+
+    #stage-badge {
+      font-size: 12px;
+      letter-spacing: 0.24em;
+      color: rgba(70, 214, 164, 0.88);
+      padding: 5px 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(70, 214, 164, 0.34);
+      background: rgba(6, 12, 12, 0.68);
+      backdrop-filter: blur(8px);
+    }
+
+    #prompt-text {
+      min-height: 1.6em;
+      font-size: clamp(15px, 1.2vw, 19px);
+      line-height: 1.5;
+      letter-spacing: 0.12em;
+      color: rgba(250, 245, 235, 0.9);
+      text-align: center;
+      text-shadow: 0 2px 20px rgba(0, 0, 0, 0.95);
+      transition: opacity 0.35s ease;
+      white-space: normal;
+    }
+
+    /* 结果停留 */
+    #result-overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 48%, rgba(18, 34, 31, 0.52) 0%, rgba(0, 0, 0, 0) 58%);
+      pointer-events: none;
+    }
+
+    .result-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 18px;
+      text-align: center;
+      pointer-events: auto;
+    }
+
+    .result-eyebrow {
+      font-size: 10px;
+      letter-spacing: 0.32em;
+      color: rgba(201, 184, 255, 0.62);
+    }
+
+    #result-time {
+      font-size: clamp(28px, 3vw, 42px);
+      font-weight: 300;
+      letter-spacing: 0.22em;
+      color: rgba(250, 245, 235, 0.92);
+    }
+
+    .result-restart {
+      padding: 10px 26px;
+      border-radius: 999px;
+      font-size: 12px;
+      letter-spacing: 0.18em;
+      cursor: pointer;
+      color: var(--ink);
+      background: rgba(70, 214, 164, 0.14);
+      border: 1px solid rgba(70, 214, 164, 0.55);
+      backdrop-filter: blur(10px);
+      transition: transform 0.2s ease, background 0.25s ease;
+    }
+
+    .result-restart:hover {
+      background: rgba(70, 214, 164, 0.26);
+      transform: translateY(-1px);
+    }
+
+    /* 纯画面模式下仍可见的返回入口 */
+    .restore-ui {
+      position: fixed;
+      z-index: 40;
+      top: 26px;
+      right: 30px;
+      padding: 7px 15px;
+      border-radius: 999px;
+      border: 1px solid rgba(250, 245, 235, 0.18);
+      background: rgba(10, 13, 18, 0.62);
+      color: rgba(250, 245, 235, 0.74);
+      font-size: 12px;
+      letter-spacing: 0.12em;
+      cursor: pointer;
+      backdrop-filter: blur(12px);
+    }
+
+    .restore-ui span {
+      margin-left: 8px;
+      font-size: 10px;
+      opacity: 0.55;
+    }
+
+    .restore-ui:hover {
+      color: var(--ink);
+      border-color: rgba(70, 214, 164, 0.45);
+    }
+
+    /* 开场浮层 */
+    #start-overlay {
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(circle at 50% 46%, rgba(14, 24, 24, 0.42) 0%, rgba(0, 0, 0, 0.86) 74%);
+      backdrop-filter: blur(8px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: auto;
+    }
+
+    .start-card {
+      text-align: center;
+      padding: 48px 52px 42px;
+      border-radius: 22px;
+      border: 1px solid rgba(250, 245, 235, 0.1);
+      background: rgba(6, 9, 13, 0.74);
+      max-width: 470px;
+    }
+
+    .eyebrow {
+      font-size: 10px;
+      letter-spacing: 0.38em;
+      color: rgba(201, 184, 255, 0.68);
+      margin-bottom: 14px;
+    }
+
+    .start-card h1 {
+      font-size: 32px;
+      font-weight: 300;
+      letter-spacing: 0.3em;
+      color: var(--ink);
+      margin-bottom: 8px;
+    }
+
+    .start-card .subtitle {
+      font-size: 11px;
+      letter-spacing: 0.46em;
+      color: rgba(70, 214, 164, 0.78);
+      margin-bottom: 34px;
+    }
+
+    .start-actions {
+      display: flex;
+      gap: 14px;
+      justify-content: center;
+      margin-bottom: 18px;
+    }
+
+    .primary-btn, .secondary-btn {
+      padding: 10px 26px;
+      border-radius: 999px;
+      font-size: 12px;
+      letter-spacing: 0.18em;
+      cursor: pointer;
+      transition: transform 0.2s ease, background 0.25s ease, border-color 0.25s ease;
+    }
+
+    .primary-btn {
+      background: rgba(70, 214, 164, 0.16);
+      border: 1px solid rgba(70, 214, 164, 0.55);
+      color: var(--ink);
+    }
+
+    .primary-btn:hover {
+      background: rgba(70, 214, 164, 0.28);
+      transform: translateY(-1px);
+    }
+
+    .secondary-btn {
+      background: rgba(250, 245, 235, 0.04);
+      border: 1px solid rgba(250, 245, 235, 0.18);
+      color: rgba(250, 245, 235, 0.82);
+    }
+
+    .secondary-btn:hover {
+      background: rgba(250, 245, 235, 0.1);
+      transform: translateY(-1px);
+    }
+
+    .status-msg {
+      min-height: 20px;
+      font-size: 11px;
+      line-height: 1.5;
+      color: #ffe08a;
+      margin-bottom: 10px;
+    }
+
+    .hint-line {
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      letter-spacing: 0.08em;
+      line-height: 1.65;
+    }
+
+    @media (max-width: 720px) {
+      #top-brand {
+        top: 18px;
+        left: 18px;
+      }
+
+      #top-brand .brand-main {
+        font-size: 12px;
+        letter-spacing: 0.2em;
+      }
+
+      #top-brand .brand-sub {
+        display: none;
+      }
+
+      #mode-chip {
+        top: 44px;
+        left: 18px;
+        font-size: 9.5px;
+        letter-spacing: 0.08em;
+      }
+
+      #top-controls {
+        top: 15px;
+        right: 12px;
+        gap: 5px;
+      }
+
+      #top-controls button {
+        padding: 5px 9px;
+        font-size: 10px;
+        letter-spacing: 0.04em;
+      }
+
+      #control-panel {
+        top: 54px;
+        right: 14px;
+        width: min(232px, calc(100vw - 28px));
+      }
+
+      #prompt-wrap {
+        bottom: 14px;
+        width: calc(100vw - 32px);
+        gap: 7px;
+      }
+
+      #stage-badge {
+        font-size: 11px;
+      }
+
+      #prompt-text {
+        font-size: 15px;
+        letter-spacing: 0.08em;
+      }
+
+      #focus-bar-track {
+        width: min(260px, 55vw);
+      }
+
+      .restore-ui {
+        top: 16px;
+        right: 14px;
+      }
+    }
+
+    #debug-hud {
+      position: fixed;
+      top: 102px;
+      left: 30px;
+      padding: 10px 14px;
+      background: rgba(0, 0, 0, 0.65);
+      border: 1px solid rgba(70, 214, 164, 0.3);
+      border-radius: 8px;
+      font-size: 11px;
+      line-height: 1.55;
+      color: var(--mint-soft);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene-canvas"></canvas>
+  <video id="webcam-video" playsinline autoplay muted hidden></video>
+  <canvas id="skel-canvas"></canvas>
+
+  <div id="ui-layer" class="prestart">
+    <div id="top-brand">
+      <span class="brand-main">注意力牧场</span>
+      <span class="brand-sub">GAZE FARM · DIGITAL ORCHID</span>
+    </div>
+    <div id="mode-chip">
+      <span class="mode-dot"></span><span id="mode-text">待机</span>
+    </div>
+    <div id="hud-shade" aria-hidden="true"></div>
+
+    <div id="top-controls">
+      <button id="btn-hand" title="显示/隐藏手部轮廓">手部轮廓</button>
+      <button id="btn-panel" title="粒子参数面板">粒子参数</button>
+      <button id="btn-clean" title="隐藏交互层 (H)">隐藏界面</button>
+    </div>
+
+    <aside id="control-panel" class="hidden">
+      <div class="panel-title">粒子参数</div>
+      <label><span>粒子数量 <b id="val-count">272000</b></span><input id="inp-count" type="range" min="100000" max="272000" step="500" value="272000" /></label>
+      <label><span>粒子大小 <b id="val-size">1.00</b></span><input id="inp-size" type="range" min="0.5" max="2.0" step="0.05" value="1.0" /></label>
+      <label><span>粒子亮度 <b id="val-brightness">1.00</b></span><input id="inp-brightness" type="range" min="0.5" max="1.6" step="0.05" value="1.0" /></label>
+      <label><span>呼吸幅度 <b id="val-breathAmp">1.00</b></span><input id="inp-breathAmp" type="range" min="0.0" max="2.2" step="0.05" value="1.0" /></label>
+      <label><span>呼吸速度 <b id="val-breathSpeed">1.00</b></span><input id="inp-breathSpeed" type="range" min="0.3" max="2.5" step="0.05" value="1.0" /></label>
+      <label><span>手部引力 <b id="val-handForce">1.00</b></span><input id="inp-handForce" type="range" min="0.0" max="2.0" step="0.05" value="1.0" /></label>
+      <button id="btn-reset-params" class="ghost-btn">恢复默认</button>
+    </aside>
+
+    <div id="prompt-wrap" class="hidden">
+      <div id="stage-badge"></div>
+      <div id="prompt-text"></div>
+      <div id="focus-bar-wrap" class="hidden" aria-hidden="true">
+        <div id="focus-bar-track"><div id="focus-bar-fill"></div></div>
+        <div id="focus-bar-label"></div>
+      </div>
+    </div>
+    <div id="result-overlay" class="hidden">
+      <div class="result-card">
+        <div class="result-eyebrow">SESSION COMPLETE · DIGITAL ORCHID</div>
+        <div id="result-time">你已专注 00:00</div>
+        <button id="btn-restart" class="result-restart">再次生长</button>
+      </div>
+    </div>
+    <pre id="debug-hud" class="hidden"></pre>
+
+    <div id="start-overlay">
+      <div class="start-card">
+        <div class="eyebrow">交互装置 · 从一粒种子到数字兰花</div>
+        <h1>注意力牧场</h1>
+        <p class="subtitle">GAZE FARM</p>
+        <div class="start-actions">
+          <button id="btn-start-camera" class="primary-btn">开启摄像头</button>
+          <button id="btn-start-demo" class="secondary-btn">鼠标演示</button>
+        </div>
+        <p id="start-status" class="status-msg"></p>
+        <p class="hint-line">
+          鼠标演示：移动 = 手位置 · 按住左键 = 握拳（聚拢种子）<br />
+          再按住右键 / Shift = 张开手掌（萌发）<br />
+          移出画面 = 手离开 · H = 隐藏界面
+        </p>
+      </div>
+    </div>
+  </div>
+  <button id="btn-restore-ui" class="restore-ui hidden">显示界面 <span>H</span></button>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+  // -------------------------------------------------------------------------
+  //  DIGITAL ORCHID core — the mature plant used by OrchidGarden below.
+  //  Everything is generated procedurally; no image or model asset is loaded.
+  // -------------------------------------------------------------------------
+  const buildDigitalOrchid = (() => {
+/**
+ * DIGITAL ORCHID — procedural volumetric particle orchid.
+ *
+ * Everything in this file is new geometry built from a black page.  No image,
+ * texture, model, mesh renderer or old project code is used.  THREE is passed
+ * in by the application so this module can also be exercised by a syntax /
+ * geometry test in Node.
+ */
+
+const TAU = Math.PI * 2;
+const MAX_PARTICLES = 420000;
+
+/* ------------------------------------------------------------------------- */
+/*  small maths helpers                                                      */
+/* ------------------------------------------------------------------------- */
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+function clamp(x, a = 0, b = 1) {
+  return x < a ? a : x > b ? b : x;
+}
+
+function smoothstep(a, b, x) {
+  const t = clamp((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+}
+
+function randRange(rng, a, b) {
+  return a + (b - a) * rng();
+}
+
+function randNormal(rng) {
+  const u = Math.max(1e-9, rng());
+  const v = rng();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(TAU * v);
+}
+
+function gauss(rng, x, mu, sigma) {
+  const z = (x - mu) / sigma;
+  return Math.exp(-0.5 * z * z);
+}
+
+/* ------------------------------------------------------------------------- */
+/*  palette — kept in sRGB values and written straight to the point shader    */
+/* ------------------------------------------------------------------------- */
+
+function c3(hex) {
+  return [
+    ((hex >> 16) & 255) / 255,
+    ((hex >> 8) & 255) / 255,
+    (hex & 255) / 255,
+  ];
+}
+
+const PAL = {
+  petal: [
+    c3(0x8570d6), c3(0x917ce0), c3(0x9e89e9), c3(0xac98f0),
+    c3(0xbaa8f5), c3(0xc9baf9), c3(0xd8cdfc), c3(0x9783dc),
+    c3(0xb5a2ea), c3(0xa38fe3),
+  ],
+  petalDeep: [
+    c3(0x6350b8), c3(0x6e5cbf), c3(0x7764c2), c3(0x816fc8),
+    c3(0x6b58b5), c3(0x7461bd),
+  ],
+  petalLight: [
+    c3(0xccbcff), c3(0xdacdff), c3(0xe6dcff), c3(0xefe8ff),
+    c3(0xd2c1ff), c3(0xc4b2f5),
+  ],
+  glint: [
+    c3(0xece7ff), c3(0xf7f4ff), c3(0xe4ddff), c3(0xf0ecff),
+  ],
+  lipDark: [
+    c3(0xae458d), c3(0xbd5197), c3(0xb94b90), c3(0xc85ea4),
+    c3(0xa43f84),
+  ],
+  lip: [
+    c3(0xcf70b5), c3(0xd985c1), c3(0xe096cc), c3(0xc966a9),
+    c3(0xd77cbb),
+  ],
+  lipLight: [
+    c3(0xefb9dd), c3(0xf4cce7), c3(0xeeb1d9), c3(0xf7d4eb),
+    c3(0xfae2f4),
+  ],
+  warm: [
+    c3(0xf1cf8b), c3(0xe6af61), c3(0xf5dfac), c3(0xd79648),
+    c3(0xe4a654), c3(0xf7e6ba),
+  ],
+  stem: [
+    c3(0x0f3019), c3(0x113a1d), c3(0x154823), c3(0x1b592b),
+    c3(0x216c31), c3(0x2d843a), c3(0x3f9f4a), c3(0x5bb75d),
+  ],
+  stemLight: [
+    c3(0x4da956), c3(0x66c067), c3(0x82d478), c3(0x9fe18b),
+  ],
+  amber: [
+    c3(0xb87134), c3(0xce7f37), c3(0xdf9d50), c3(0xeab968),
+    c3(0xf0ca82),
+  ],
+  leaf: [
+    c3(0x143a1f), c3(0x194a27), c3(0x205d2e), c3(0x297236),
+    c3(0x33893f), c3(0x419e48), c3(0x52b354), c3(0x67c566),
+  ],
+  leafLight: [
+    c3(0x77c46b), c3(0x92d680), c3(0xaee59a), c3(0xc9f0b8),
+  ],
+  vein: [
+    c3(0xa6d980), c3(0xbfe69b), c3(0xd7f0ba), c3(0xeaf7d7),
+  ],
+  root: [
+    c3(0x12341d), c3(0x194124), c3(0x20502b), c3(0x296233),
+    c3(0x387740), c3(0x4c8c49),
+  ],
+  rootLight: [
+    c3(0x76ad63), c3(0x8ec276), c3(0xa6d18b), c3(0xbbdf9f),
+  ],
+  dust: [
+    c3(0xb2a4e0), c3(0xc2b5e8), c3(0xd2c7f2), c3(0xa393d4),
+  ],
+  dustGreen: [
+    c3(0x9bcf80), c3(0xb8e19d), c3(0x8dbb74),
+  ],
+};
+
+function pick(palette, rng) {
+  return palette[Math.min(palette.length - 1, Math.floor(rng() * palette.length))];
+}
+
+function mixColor(a, b, t) {
+  return [
+    a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t,
+    a[2] + (b[2] - a[2]) * t,
+  ];
+}
+
+function scaleColor(c, s) {
+  return [clamp(c[0] * s), clamp(c[1] * s), clamp(c[2] * s)];
+}
+
+/* ------------------------------------------------------------------------- */
+/*  particle size / opacity distribution                                     */
+/* ------------------------------------------------------------------------- */
+
+function flowerParticle(rng) {
+  const r = rng();
+  // 82% fine grains, 15% medium grains, 3% accent grains.
+  // Keep the silhouette readable without allowing large points to merge into haze.
+  if (r < 0.82) {
+    return {
+      size: 0.0023 + rng() * 0.0032,
+      alpha: 0.22 + rng() * 0.19,
+    };
+  }
+  if (r < 0.97) {
+    return {
+      size: 0.0060 + rng() * 0.0048,
+      alpha: 0.27 + rng() * 0.20,
+    };
+  }
+  return {
+    size: 0.011 + rng() * 0.007,
+    alpha: 0.34 + rng() * 0.20,
+  };
+}
+
+function greenParticle(rng) {
+  const r = rng();
+  if (r < 0.7) {
+    return {
+      size: 0.0030 + rng() * 0.0045,
+      alpha: 0.20 + rng() * 0.20,
+    };
+  }
+  if (r < 0.95) {
+    return {
+      size: 0.0080 + rng() * 0.0060,
+      alpha: 0.26 + rng() * 0.22,
+    };
+  }
+  return {
+    size: 0.017 + rng() * 0.012,
+    alpha: 0.36 + rng() * 0.28,
+  };
+}
+
+function leafParticle(rng) {
+  const r = rng();
+  if (r < 0.7) {
+    return {
+      size: 0.0028 + rng() * 0.0042,
+      alpha: 0.18 + rng() * 0.18,
+    };
+  }
+  if (r < 0.95) {
+    return {
+      size: 0.0075 + rng() * 0.0065,
+      alpha: 0.22 + rng() * 0.22,
+    };
+  }
+  return {
+    size: 0.016 + rng() * 0.011,
+    alpha: 0.32 + rng() * 0.26,
+  };
+}
+
+function dustParticle(rng) {
+  return {
+    size: 0.0016 + rng() * 0.0034,
+    alpha: 0.07 + rng() * 0.17,
+  };
+}
+
+/* ------------------------------------------------------------------------- */
+/*  attribute builder                                                        */
+/* ------------------------------------------------------------------------- */
+
+class ParticleBuilder {
+  constructor(max) {
+    this.max = max;
+    this.count = 0;
+    this.position = new Float32Array(max * 3);
+    this.color = new Float32Array(max * 3);
+    this.size = new Float32Array(max);
+    this.alpha = new Float32Array(max);
+    this.phase = new Float32Array(max);
+    this.flex = new Float32Array(max);
+    this.origin = new Float32Array(max * 3);
+    this.kind = new Float32Array(max);
+    this.seed = new Float32Array(max);
+    this.minX = Infinity;
+    this.minY = Infinity;
+    this.minZ = Infinity;
+    this.maxX = -Infinity;
+    this.maxY = -Infinity;
+    this.maxZ = -Infinity;
+    // Bounds of the attached sculpture only (the floating dust is excluded so
+    // it cannot pull the camera framing away from the plant).
+    this.plantMinX = Infinity;
+    this.plantMinY = Infinity;
+    this.plantMinZ = Infinity;
+    this.plantMaxX = -Infinity;
+    this.plantMaxY = -Infinity;
+    this.plantMaxZ = -Infinity;
+  }
+
+  add(px, py, pz, color, size, alpha, phase, flex, ox, oy, oz, kind, seed) {
+    if (this.count >= this.max) {
+      throw new Error("Particle budget exceeded");
+    }
+    const i = this.count++;
+    const i3 = i * 3;
+    this.position[i3] = px;
+    this.position[i3 + 1] = py;
+    this.position[i3 + 2] = pz;
+    this.color[i3] = color[0];
+    this.color[i3 + 1] = color[1];
+    this.color[i3 + 2] = color[2];
+    this.size[i] = size;
+    this.alpha[i] = alpha;
+    this.phase[i] = phase;
+    this.flex[i] = flex;
+    this.origin[i3] = ox;
+    this.origin[i3 + 1] = oy;
+    this.origin[i3 + 2] = oz;
+    this.kind[i] = kind;
+    this.seed[i] = seed;
+    if (px < this.minX) this.minX = px;
+    if (py < this.minY) this.minY = py;
+    if (pz < this.minZ) this.minZ = pz;
+    if (px > this.maxX) this.maxX = px;
+    if (py > this.maxY) this.maxY = py;
+    if (pz > this.maxZ) this.maxZ = pz;
+    if (kind !== 10) {
+      if (px < this.plantMinX) this.plantMinX = px;
+      if (py < this.plantMinY) this.plantMinY = py;
+      if (pz < this.plantMinZ) this.plantMinZ = pz;
+      if (px > this.plantMaxX) this.plantMaxX = px;
+      if (py > this.plantMaxY) this.plantMaxY = py;
+      if (pz > this.plantMaxZ) this.plantMaxZ = pz;
+    }
+  }
+
+  trim() {
+    const n = this.count;
+    return {
+      count: n,
+      position: this.position.subarray(0, n * 3),
+      color: this.color.subarray(0, n * 3),
+      size: this.size.subarray(0, n),
+      alpha: this.alpha.subarray(0, n),
+      phase: this.phase.subarray(0, n),
+      flex: this.flex.subarray(0, n),
+      origin: this.origin.subarray(0, n * 3),
+      kind: this.kind.subarray(0, n),
+      seed: this.seed.subarray(0, n),
+      bounds: {
+        min: [this.minX, this.minY, this.minZ],
+        max: [this.maxX, this.maxY, this.maxZ],
+      },
+      plantBounds: {
+        min: [this.plantMinX, this.plantMinY, this.plantMinZ],
+        max: [this.plantMaxX, this.plantMaxY, this.plantMaxZ],
+      },
+    };
+  }
+}
+
+/* ------------------------------------------------------------------------- */
+/*  curve / tube sampling helpers (CatmullRomCurve3 + TubeGeometry)          */
+/* ------------------------------------------------------------------------- */
+
+function prepareTube(THREE, curve, tubularSegments, radialSegments) {
+  const geometry = new THREE.TubeGeometry(curve, tubularSegments, 1, radialSegments, false);
+  const pos = geometry.attributes.position.array;
+  const uv = geometry.attributes.uv.array;
+  const index = geometry.index.array;
+  return {
+    geometry,
+    pos,
+    uv,
+    index,
+    triCount: Math.floor(index.length / 3),
+    curve,
+  };
+}
+
+function sampleTube(tube, rng, centerTmp) {
+  const tri = Math.floor(rng() * tube.triCount);
+  const t3 = tri * 3;
+  const i0 = tube.index[t3];
+  const i1 = tube.index[t3 + 1];
+  const i2 = tube.index[t3 + 2];
+  let r1 = rng();
+  let r2 = rng();
+  if (r1 + r2 > 1) {
+    r1 = 1 - r1;
+    r2 = 1 - r2;
+  }
+  const w0 = 1 - r1 - r2;
+  const w1 = r1;
+  const w2 = r2;
+  const p0 = i0 * 3;
+  const p1 = i1 * 3;
+  const p2 = i2 * 3;
+  const x = tube.pos[p0] * w0 + tube.pos[p1] * w1 + tube.pos[p2] * w2;
+  const y = tube.pos[p0 + 1] * w0 + tube.pos[p1 + 1] * w1 + tube.pos[p2 + 1] * w2;
+  const z = tube.pos[p0 + 2] * w0 + tube.pos[p1 + 2] * w1 + tube.pos[p2 + 2] * w2;
+  const u0 = i0 * 2;
+  const u1 = i1 * 2;
+  const u2 = i2 * 2;
+  const u = clamp(tube.uv[u0] * w0 + tube.uv[u1] * w1 + tube.uv[u2] * w2, 0, 1);
+  tube.curve.getPointAt(u, centerTmp);
+  const rx = x - centerTmp.x;
+  const ry = y - centerTmp.y;
+  const rz = z - centerTmp.z;
+  const rl = Math.hypot(rx, ry, rz) || 1;
+  return {
+    x,
+    y,
+    z,
+    u,
+    rx: rx / rl,
+    ry: ry / rl,
+    rz: rz / rl,
+  };
+}
+
+function nodeListGauss(list, u, sigma) {
+  let v = 0;
+  for (let i = 0; i < list.length; i++) {
+    const z = (u - list[i]) / sigma;
+    if (z > -3 && z < 3) v += Math.exp(-0.5 * z * z);
+  }
+  return v;
+}
+
+/* ------------------------------------------------------------------------- */
+/*  main generator                                                           */
+/* ------------------------------------------------------------------------- */
+function buildOrchid(THREE, options = {}) {
+  const quality = clamp(options.quality == null ? 1 : options.quality, 0.35, 1);
+  const seed = options.seed == null ? 20261222 : options.seed;
+  const rng = mulberry32(seed);
+  const b = new ParticleBuilder(MAX_PARTICLES);
+  const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+  const tmpCenter = new THREE.Vector3();
+  const LIGHT_DIR = V3(-0.32, 0.74, 0.58).normalize();
+
+  const qCount = (n) => Math.max(1, Math.round(n * quality));
+  const qr = (a, b0) => randRange(rng, a, b0);
+
+  // The main stem: a slight S-curve rising from the root crown.
+  const mainPoints = [
+    [0.02, 0.28, 0.04],
+    [0.05, 0.85, 0.00],
+    [0.14, 1.45, 0.05],
+    [0.18, 2.10, 0.10],
+    [0.21, 2.75, 0.06],
+    [0.30, 3.40, 0.00],
+    [0.36, 4.05, -0.06],
+    [0.37, 4.65, -0.10],
+    [0.43, 5.20, -0.06],
+    [0.37, 5.50, -0.02],
+  ];
+  const mainCurve = new THREE.CatmullRomCurve3(
+    mainPoints.map((p) => V3(p[0], p[1], p[2])),
+    false,
+    "centripetal"
+  );
+  const mainStart = mainCurve.getPointAt(0);
+
+  /* --------------------------------------------------------------------- */
+  /*  leaf / branch / flower layout                                        */
+  /* --------------------------------------------------------------------- */
+
+  const leafSpecs = [
+    { t: 0.06, az: Math.PI * 0.92, lift: 0.20, len: 2.34, wr: 0.218, bend: 0.38, yaw: -0.50, pitch: 0.16, bow: 0.032, twist: -0.54 },
+    { t: 0.11, az: 0.08, lift: 0.13, len: 1.66, wr: 0.158, bend: 0.30, yaw: 0.44, pitch: -0.19, bow: 0.024, twist: 0.50 },
+    { t: 0.17, az: Math.PI * 0.82, lift: 0.13, len: 1.82, wr: 0.188, bend: 0.27, yaw: 0.46, pitch: 0.18, bow: 0.030, twist: -0.46 },
+    { t: 0.23, az: 0.52, lift: 0.24, len: 2.08, wr: 0.198, bend: 0.33, yaw: -0.50, pitch: 0.18, bow: 0.034, twist: -0.42 },
+    { t: 0.29, az: Math.PI * 1.04, lift: 0.17, len: 1.66, wr: 0.155, bend: 0.27, yaw: 0.40, pitch: -0.20, bow: 0.022, twist: 0.40 },
+    { t: 0.34, az: -0.24, lift: 0.27, len: 1.16, wr: 0.145, bend: 0.21, yaw: -0.42, pitch: 0.18, bow: 0.024, twist: -0.38 },
+    { t: 0.38, az: Math.PI * 1.14, lift: 0.30, len: 1.42, wr: 0.165, bend: 0.20, yaw: 0.38, pitch: 0.16, bow: 0.025, twist: 0.38 },
+  ];
+
+  const branchSpecs = [
+    {
+      name: "left",
+      attachT: 0.42,
+      controls: [
+        [-0.34, 2.22, 0.16],
+        [-1.02, 2.25, 0.29],
+        [-1.62, 2.42, 0.40],
+        [-2.08, 2.73, 0.47],
+        [-2.30, 3.16, 0.42],
+      ],
+      flowers: [
+        { t: 0.27, offset: [-0.03, 0.20, 0.19], normal: [-0.48, 0.04, 0.88], roll: -0.31, scale: 0.76 },
+        { t: 0.49, offset: [-0.08, 0.31, 0.12], normal: [-0.65, 0.22, 0.73], roll: 0.13, scale: 1.04 },
+        { t: 0.73, offset: [0.01, 0.18, 0.20], normal: [-0.73, 0.08, 0.68], roll: -0.22, scale: 0.86 },
+        { t: 0.95, offset: [0.04, 0.12, 0.10], normal: [-0.50, 0.38, 0.78], roll: 0.36, scale: 0.70 },
+      ],
+    },
+    {
+      name: "right",
+      attachT: 0.47,
+      controls: [
+        [0.58, 2.60, 0.15],
+        [1.16, 2.98, 0.31],
+        [1.67, 3.48, 0.43],
+        [1.96, 4.02, 0.49],
+        [2.05, 4.38, 0.45],
+      ],
+      flowers: [
+        { t: 0.29, offset: [0.03, 0.22, 0.16], normal: [0.48, 0.13, 0.86], roll: 0.20, scale: 0.76 },
+        { t: 0.49, offset: [0.05, 0.28, 0.18], normal: [0.56, 0.22, 0.80], roll: -0.14, scale: 0.98 },
+        { t: 0.77, offset: [0.01, 0.21, 0.15], normal: [0.67, 0.34, 0.66], roll: -0.29, scale: 0.88 },
+        { t: 0.94, offset: [0.03, 0.17, 0.13], normal: [0.52, 0.32, 0.79], roll: 0.18, scale: 0.80 },
+      ],
+    },
+    {
+      name: "upperRight",
+      attachT: 0.63,
+      controls: [
+        [0.58, 3.58, 0.16],
+        [0.91, 3.96, 0.30],
+        [1.18, 4.40, 0.42],
+        [1.31, 4.92, 0.48],
+        [1.27, 5.18, 0.46],
+      ],
+      flowers: [
+        { t: 0.30, offset: [0.02, 0.23, 0.16], normal: [0.43, 0.22, 0.87], roll: 0.16, scale: 0.82 },
+        { t: 0.72, offset: [0.02, 0.21, 0.15], normal: [0.50, 0.42, 0.76], roll: 0.24, scale: 0.91 },
+        { t: 0.94, offset: [0.01, 0.17, 0.12], normal: [0.48, 0.55, 0.68], roll: -0.14, scale: 0.78 },
+      ],
+    },
+    {
+      name: "upperCenter",
+      attachT: 0.55,
+      controls: [
+        [0.16, 3.15, -0.20],
+        [-0.05, 3.50, -0.38],
+        [-0.20, 3.85, -0.48],
+        [-0.20, 4.25, -0.42],
+        [-0.17, 4.46, -0.34],
+      ],
+      flowers: [
+        { t: 0.42, offset: [-0.03, 0.21, 0.17], normal: [-0.40, 0.46, 0.79], roll: 0.24, scale: 0.84 },
+        { t: 0.91, offset: [-0.01, 0.17, 0.14], normal: [0.12, 0.42, 0.90], roll: 0.14, scale: 0.72 },
+      ],
+    },
+    {
+      name: "crown",
+      attachT: 0.70,
+      controls: [
+        [0.53, 4.48, 0.10],
+        [0.72, 4.82, 0.22],
+        [0.86, 5.18, 0.32],
+        [0.83, 5.50, 0.28],
+        [0.76, 5.68, 0.23],
+      ],
+      flowers: [
+        { t: 0.40, offset: [0.03, 0.20, 0.14], normal: [0.34, 0.34, 0.88], roll: 0.22, scale: 0.78 },
+        { t: 0.82, offset: [0.00, 0.16, 0.12], normal: [0.12, 0.48, 0.86], roll: -0.27, scale: 0.74 },
+      ],
+    },
+  ];
+
+  const leafInfluences = leafSpecs.map((s) => s.t);
+  const branchAttach = branchSpecs.map((s) => s.attachT);
+  const nodeInfluences = leafInfluences.concat(branchAttach);
+
+  /* build branch curves and attach points */
+  const branches = branchSpecs.map((spec, bi) => {
+    const start = mainCurve.getPointAt(spec.attachT);
+    const pts = [start.clone()];
+    for (const p of spec.controls) pts.push(V3(p[0], p[1], p[2]));
+    const curve = new THREE.CatmullRomCurve3(pts, false, "centripetal");
+    const flowers = spec.flowers.map((f, fi) => {
+      const p = curve.getPointAt(f.t);
+      const center = V3(p.x + f.offset[0], p.y + f.offset[1], p.z + f.offset[2] - 0.02);
+      const N = V3(f.normal[0], f.normal[1], f.normal[2]);
+      N.add(V3(qr(-0.065, 0.065), qr(-0.055, 0.055), qr(-0.035, 0.045))).normalize();
+      const up = V3(0, 1, 0);
+      const X = new THREE.Vector3().crossVectors(up, N);
+      if (X.lengthSq() < 1e-7) X.set(1, 0, 0);
+      X.normalize();
+      const Y = new THREE.Vector3().crossVectors(N, X).normalize();
+      const rollQ = new THREE.Quaternion().setFromAxisAngle(N, f.roll);
+      X.applyQuaternion(rollQ);
+      Y.applyQuaternion(rollQ);
+      return {
+        id: `${spec.name}-${fi}`,
+        branchIndex: bi,
+        t: f.t,
+        branchPoint: p.clone(),
+        center,
+        normal: N,
+        xAxis: X,
+        yAxis: Y,
+        scale: f.scale,
+        phase: rng() * TAU,
+        roll: f.roll,
+        index: fi,
+        branchName: spec.name,
+      };
+    });
+    return {
+      ...spec,
+      index: bi,
+      start,
+      curve,
+      flowers,
+      phase: rng() * TAU,
+      branchLength: curve.getLength(),
+    };
+  });
+
+  // The reference is cropped across the apex. Continue the cane with a final
+  // open flower at the true top of the plant, so the inflorescence is a
+  // complete raceme instead of a bare green stub disappearing out of frame.
+  const apexAttach = mainCurve.getPointAt(1.0);
+  const apexNormal = V3(0.04, 0.34, 0.94).normalize();
+  const apexX = new THREE.Vector3().crossVectors(V3(0, 1, 0), apexNormal);
+  if (apexX.lengthSq() < 1e-7) apexX.set(1, 0, 0);
+  apexX.normalize();
+  const apexY = new THREE.Vector3().crossVectors(apexNormal, apexX).normalize();
+  const apexRoll = new THREE.Quaternion().setFromAxisAngle(apexNormal, 0.12);
+  apexX.applyQuaternion(apexRoll);
+  apexY.applyQuaternion(apexRoll);
+  const apexFlower = {
+    id: 'apex-0',
+    branchIndex: -1,
+    t: 1.0,
+    branchPoint: apexAttach.clone(),
+    center: V3(apexAttach.x + 0.01, apexAttach.y + 0.20, apexAttach.z + 0.16),
+    normal: apexNormal,
+    xAxis: apexX,
+    yAxis: apexY,
+    scale: 0.98,
+    phase: rng() * TAU,
+    roll: 0.12,
+    index: 0,
+    branchName: 'apex',
+  };
+
+  const flowers = branches.flatMap((br) => br.flowers).concat([apexFlower]);
+
+  /* --------------------------------------------------------------------- */
+  /*  a few state helpers                                                  */
+  /* --------------------------------------------------------------------- */
+
+  const allFlowerTs = [];
+  branches.forEach((br) => br.flowers.forEach((f) => allFlowerTs.push({ branch: br.index, t: f.t, scale: f.scale })));
+
+  let flowerParticles = 0;
+  let leafParticles = 0;
+  let rootParticles = 0;
+  let rootletCount = 0;
+  let budCount = 0;
+  let budParticles = 0;
+  let stemParticles = 0;
+  let dustParticles = 0;
+
+  /* --------------------------------------------------------------------- */
+  /*  tubes: main stem, branches, pedicels, roots, column                  */
+  /* --------------------------------------------------------------------- */
+
+  function addTubeParticles(tube, count, radiusFn, colorFn, meta) {
+    for (let i = 0; i < count; i++) {
+      const sample = sampleTube(tube, rng, tmpCenter);
+      const u = sample.u;
+      const radius = radiusFn(u);
+      const interior = rng() < 0.22;
+      const rf = interior
+        ? 0.35 + 0.55 * Math.pow(rng(), 0.35)
+        : 0.965 + rng() * 0.06;
+      const rr = radius * rf;
+      const px = tmpCenter.x + sample.rx * rr;
+      const py = tmpCenter.y + sample.ry * rr;
+      const pz = tmpCenter.z + sample.rz * rr;
+      const light = Math.max(0, sample.rx * 0.32 + sample.ry * 0.58 + sample.rz * 0.75);
+      const shade = 0.62 + 0.38 * Math.pow(light, 0.8) - (interior ? 0.14 : 0);
+      const color = colorFn(u, shade, sample.rx, sample.ry, sample.rz, interior, rf);
+      const p = meta.particleFn();
+      const phase = meta.phase;
+      const flex = u;
+      b.add(
+        px, py, pz,
+        color,
+        p.size * (interior ? 0.85 : 1),
+        p.alpha * (0.78 + 0.3 * shade),
+        phase, flex,
+        meta.origin.x, meta.origin.y, meta.origin.z,
+        meta.kind,
+        rng()
+      );
+    }
+  }
+
+  const stemRadius = (u) => {
+    const taper = lerp(0.160, 0.054, smoothstep(0.02, 0.95, u));
+    const lump = 1 + 0.14 * Math.sin(u * 29.0 + 0.7) * smoothstep(0.05, 0.25, u);
+    const nodes = nodeListGauss(nodeInfluences, u, 0.018);
+    return taper * lump + 0.024 * nodes;
+  };
+
+  const mainTube = prepareTube(THREE, mainCurve, 128, 12);
+  const mainCount = qCount(14500);
+  addTubeParticles(
+    mainTube,
+    mainCount,
+    stemRadius,
+    (u, shade, rx, ry, rz) => {
+      let col = pick(PAL.stem, rng);
+      if (u > 0.55) {
+        col = mixColor(col, pick(PAL.stemLight, rng), (u - 0.55) * 0.45);
+      }
+      if (rng() < 0.035) col = mixColor(col, pick(PAL.amber, rng), 0.55);
+      const angle = Math.atan2(rz, rx);
+      const fibre = 0.86 + 0.14 * Math.sin(angle * 4.0 + u * 16.0);
+      return scaleColor(col, shade * fibre * 1.04);
+    },
+    { particleFn: () => greenParticle(rng), phase: rng() * TAU, origin: mainStart, kind: 0 }
+  );
+  mainTube.geometry.dispose();
+  stemParticles += mainCount;
+
+  /* branches */
+  branches.forEach((br) => {
+    const flowerTs = br.flowers.map((f) => f.t);
+    const radiusFn = (u) => {
+      const taper = lerp(0.058, 0.012, smoothstep(0.02, 0.98, u));
+      const ridge = 1 + 0.07 * Math.sin(u * 19.0 + br.phase);
+      return taper * ridge * (1 + 0.38 * nodeListGauss(flowerTs, u, 0.022));
+    };
+    const tube = prepareTube(THREE, br.curve, 80, 10);
+    const count = qCount(6000);
+    addTubeParticles(
+      tube,
+      count,
+      radiusFn,
+      (u, shade, rx, ry, rz) => {
+        let col = pick(PAL.stem, rng);
+        if (u > 0.15) col = mixColor(col, pick(PAL.stemLight, rng), 0.18 + 0.30 * u);
+        if (rng() < 0.025) col = mixColor(col, pick(PAL.amber, rng), 0.5);
+        const angle = Math.atan2(rz, rx);
+        const fibre = 0.90 + 0.10 * Math.sin(angle * 3.0 + u * 14.0);
+        return scaleColor(col, shade * fibre * 1.05);
+      },
+      { particleFn: () => greenParticle(rng), phase: br.phase, origin: br.start, kind: 1 }
+    );
+    tube.geometry.dispose();
+    stemParticles += count;
+  });
+
+  /* pedicels */
+  flowers.forEach((fl) => {
+    const s = fl.scale;
+    const attach = fl.center.clone().addScaledVector(fl.normal, -0.115 * s);
+    const start = fl.branchPoint.clone();
+    const midA = start.clone().lerp(attach, 0.35).add(V3(0.015, 0.06, 0.06));
+    const midB = start.clone().lerp(attach, 0.7).add(V3(-0.012, 0.035, 0.03));
+    const curve = new THREE.CatmullRomCurve3([start, midA, midB, attach], false, "centripetal");
+    fl.pedicelCurve = curve;
+    fl.pedicelAttach = attach;
+    const tube = prepareTube(THREE, curve, 24, 8);
+    const count = Math.max(30, Math.round(330 * quality * Math.pow(s, 1.35)));
+    const radiusFn = (u) => lerp(0.026, 0.013, smoothstep(0, 1, u)) * s * (1 + 0.30 * gauss(rng, u, 0.4, 0.12));
+    addTubeParticles(
+      tube,
+      count,
+      radiusFn,
+      (u, shade) => {
+        let col = pick(PAL.stem, rng);
+        col = mixColor(col, pick(PAL.stemLight, rng), 0.18 + 0.25 * u);
+        return scaleColor(col, shade);
+      },
+      { particleFn: () => greenParticle(rng), phase: fl.phase, origin: start, kind: 9 }
+    );
+    tube.geometry.dispose();
+    stemParticles += count;
+  });
+
+  /* roots */
+  const rootCount = 14;
+  const rootBase = mainCurve.getPointAt(0.035);
+  const rootCurves = [];
+  for (let i = 0; i < rootCount; i++) {
+    const ang = i * 2.399963229728653 + qr(-0.38, 0.38);
+    const reach = qr(0.32, 1.08) * (i % 3 === 0 ? 1.26 : 1.0);
+    const drop = qr(0.50, 1.08) * (i % 4 === 0 ? 1.18 : 1.0);
+    const thickness = qr(0.78, 1.34);
+    const attachT = clamp(0.018 + (i / rootCount) * 0.07 + qr(-0.008, 0.008), 0.01, 0.10);
+    const p0 = mainCurve.getPointAt(attachT).add(V3(qr(-0.05, 0.05), qr(-0.015, 0.02), qr(-0.05, 0.05)));
+    const p1 = p0.clone().add(V3(Math.cos(ang) * 0.10, -0.10, Math.sin(ang) * 0.10));
+    const p2 = p0.clone().add(V3(Math.cos(ang) * reach * 0.42, -drop * 0.45, Math.sin(ang) * reach * 0.38 + qr(-0.10, 0.10)));
+    const p3 = p0.clone().add(V3(Math.cos(ang) * reach, -drop * 0.86, Math.sin(ang) * reach * 0.72 + qr(-0.16, 0.16)));
+    const p4 = p0.clone().add(V3(Math.cos(ang) * reach * 1.08 + qr(-0.15, 0.15), -drop, Math.sin(ang) * reach * 0.82 + qr(-0.15, 0.15)));
+    const curve = new THREE.CatmullRomCurve3([p0, p1, p2, p3, p4], false, "centripetal");
+    rootCurves.push({ curve, p0, reach, thickness, phase: rng() * TAU });
+  }
+  rootCurves.forEach((root, rootIndex) => {
+    const tube = prepareTube(THREE, root.curve, 32, 8);
+    const count = qCount(560);
+    const rBase = 0.034 * root.thickness;
+    const rTip = 0.0065 * (0.85 + 0.30 * root.thickness);
+    const radiusFn = (u) => lerp(rBase, rTip, smoothstep(0.0, 1.0, u)) *
+      (0.88 + 0.24 * Math.sin(u * 11.0 + root.phase));
+    addTubeParticles(
+      tube,
+      count,
+      radiusFn,
+      (u, shade) => {
+        let col = pick(PAL.root, rng);
+        if (u > 0.68) col = mixColor(col, pick(PAL.rootLight, rng), (u - 0.68) * 2.2);
+        if (rng() < 0.018) col = mixColor(col, pick(PAL.stemLight, rng), 0.35);
+        return scaleColor(col, shade);
+      },
+      { particleFn: () => greenParticle(rng), phase: root.phase, origin: root.p0, kind: 2 }
+    );
+    tube.geometry.dispose();
+    rootParticles += count;
+
+    // Fine feeder rootlets complete the root system. Each begins on the main
+    // root curve, so the lower part of the plant is never a set of detached
+    // floating strands.
+    const rootlets = rootIndex % 3 === 0 ? 2 : 1;
+    for (let r = 0; r < rootlets; r++) {
+      const t0 = qr(0.22, 0.80);
+      const start = root.curve.getPointAt(t0);
+      const radial = start.clone().sub(rootBase);
+      radial.y = 0;
+      if (radial.lengthSq() < 1e-6) {
+        radial.set(Math.cos(rootIndex * 1.7 + r), 0, Math.sin(rootIndex * 1.7 + r));
+      }
+      radial.normalize();
+      const side = new THREE.Vector3().crossVectors(radial, V3(0, 1, 0));
+      if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+      side.normalize();
+      const sign = (rootIndex + r) % 2 === 0 ? 1 : -1;
+      const len = qr(0.22, 0.52) * (0.85 + 0.25 * root.reach);
+      const out = radial.clone().multiplyScalar(0.50)
+        .addScaledVector(side, sign * 0.70)
+        .add(V3(0, -0.50, 0))
+        .normalize();
+      const c0 = start.clone();
+      const c1 = start.clone().addScaledVector(out, len * 0.34).add(V3(0, -0.035, 0));
+      const c2 = start.clone().addScaledVector(out, len * 0.68).add(V3(0, -0.10, 0));
+      const c3 = start.clone().addScaledVector(out, len).add(V3(0, -0.20, 0));
+      const rootletCurve = new THREE.CatmullRomCurve3([c0, c1, c2, c3], false, "centripetal");
+      const rootletTube = prepareTube(THREE, rootletCurve, 22, 7);
+      const rootletPhase = rng() * TAU;
+      const rootletParticles = qCount(120);
+      const rootletRadius = (u) => lerp(0.014, 0.0030, smoothstep(0.0, 1.0, u)) *
+        (0.90 + 0.20 * Math.sin(u * 9.0 + rootletPhase)) * (0.85 + 0.25 * root.thickness);
+      addTubeParticles(
+        rootletTube,
+        rootletParticles,
+        rootletRadius,
+        (u, shade) => {
+          let col = pick(PAL.root, rng);
+          if (u > 0.42) col = mixColor(col, pick(PAL.rootLight, rng), (u - 0.42) * 1.25);
+          return scaleColor(col, shade * 0.95);
+        },
+        { particleFn: () => greenParticle(rng), phase: rootletPhase, origin: start, kind: 2 }
+      );
+      rootletTube.geometry.dispose();
+      rootParticles += rootletParticles;
+      rootletCount++;
+    }
+  });
+
+  /* root crown / base node */
+  {
+    const count = qCount(1000);
+    const center = rootBase;
+    const radius = 0.17;
+    for (let i = 0; i < count; i++) {
+      const ang = rng() * TAU;
+      const yOff = (rng() * 2 - 1) * 0.14;
+      const taper = 1 - 0.40 * Math.abs(yOff) / 0.14;
+      const rr = radius * (0.28 + 0.72 * Math.pow(rng(), 0.42)) * taper;
+      const p = V3(
+        center.x + Math.cos(ang) * rr,
+        center.y + yOff + 0.03,
+        center.z + Math.sin(ang) * rr
+      );
+      let col = pick(PAL.root, rng);
+      if (rng() < 0.45) col = mixColor(col, pick(PAL.stem, rng), 0.5);
+      if (rng() < 0.03) col = mixColor(col, pick(PAL.amber, rng), 0.4);
+      const pa = greenParticle(rng);
+      b.add(
+        p.x, p.y, p.z,
+        scaleColor(col, 0.75 + 0.25 * rng()),
+        pa.size * 1.1, pa.alpha * 0.9, rng() * TAU, 0, center.x, center.y, center.z, 11, rng()
+      );
+    }
+    stemParticles += count;
+  }
+
+  /* --------------------------------------------------------------------- */
+  /*  main / branch / leaf nodes                                           */
+  /* --------------------------------------------------------------------- */
+
+  function addNode(center, axis, radius, count, mainNode = true) {
+    const ax = axis.clone().normalize();
+    const ref = Math.abs(ax.y) > 0.9 ? V3(1, 0, 0) : V3(0, 1, 0);
+    const u = new THREE.Vector3().crossVectors(ref, ax);
+    if (u.lengthSq() < 1e-8) u.set(1, 0, 0);
+    u.normalize();
+    const v = new THREE.Vector3().crossVectors(ax, u).normalize();
+    for (let i = 0; i < count; i++) {
+      const ang = rng() * TAU;
+      const radial = radius * (0.56 + 0.59 * Math.pow(rng(), 0.55));
+      const along = (rng() * 2 - 1) * radius * 0.42;
+      const ruff = 1 + 0.08 * Math.sin(ang * 3.0 + rng() * TAU);
+      const rr = radial * ruff;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      const px = center.x + u.x * ca * rr + v.x * sa * rr + ax.x * along;
+      const py = center.y + u.y * ca * rr + v.y * sa * rr + ax.y * along;
+      const pz = center.z + u.z * ca * rr + v.z * sa * rr + ax.z * along;
+      let col = pick(PAL.stem, rng);
+      if (rng() < 0.66) col = mixColor(col, pick(PAL.stemLight, rng), 0.30 + 0.40 * rng());
+      if (rng() < 0.035) col = mixColor(col, pick(PAL.amber, rng), 0.55);
+      const pa = greenParticle(rng);
+      b.add(
+        px, py, pz,
+        scaleColor(col, 0.86 + 0.24 * rng()),
+        pa.size * (1.02 + 0.18 * rng()),
+        pa.alpha * (mainNode ? 0.92 : 0.84),
+        rng() * TAU, 0, center.x, center.y, center.z, 11, rng()
+      );
+    }
+    stemParticles += count;
+  }
+
+  leafSpecs.forEach((L) => {
+    const p = mainCurve.getPointAt(L.t);
+    const r = stemRadius(L.t) + (L.t < 0.25 ? 0.022 : 0.018);
+    addNode(p, mainCurve.getTangentAt(L.t), r, qCount(240), true);
+  });
+  branches.forEach((br) => {
+    addNode(br.start, br.curve.getTangentAt(0), 0.084, qCount(280), true);
+    br.flowers.forEach((fl) => {
+      const p = br.curve.getPointAt(fl.t);
+      addNode(p, br.curve.getTangentAt(fl.t), 0.042, qCount(135), false);
+    });
+  });
+  // A few extra internode swellings along the upper cane make the main stem
+  // read as a living, jointed vine rather than a smooth tube.
+  [0.505, 0.60, 0.68, 0.77, 0.85, 0.92, 0.985].forEach((t) => {
+    addNode(mainCurve.getPointAt(t), mainCurve.getTangentAt(t), stemRadius(t) + 0.016, qCount(140), true);
+  });
+
+  /* --------------------------------------------------------------------- */
+  /*  roots crown / base node close                                         */
+  /* --------------------------------------------------------------------- */
+
+  /* --------------------------------------------------------------------- */
+  /*  LEAVES                                                               */
+  /* --------------------------------------------------------------------- */
+
+  function addLeaf(spec, index) {
+    const B = mainCurve.getPointAt(spec.t);
+    const baseY = B.y;
+    const L = spec.len;
+    const ph = rng() * TAU;
+    const N = V3(Math.sin(spec.yaw), Math.sin(spec.pitch), Math.cos(spec.yaw) * Math.cos(spec.pitch)).normalize();
+    const Ddes = V3(Math.cos(spec.az), spec.lift, Math.sin(spec.az) * 0.55).normalize();
+    const D0 = Ddes.clone().addScaledVector(N, -Ddes.dot(N)).normalize();
+    let S0 = new THREE.Vector3().crossVectors(N, D0).normalize();
+    if (S0.y < 0) S0.multiplyScalar(-1);
+    const bowSign = spec.bow >= 0 ? 1 : -1;
+    const phase = ph;
+    const twist = spec.twist || 0;
+    const leafWidth = L * spec.wr;
+    const cntBase = Math.max(360, Math.round(4250 * quality * Math.pow(L / 1.8, 1.2)));
+
+    // C(t) and its tangent
+    function C(t, out) {
+      const t2 = t * t;
+      out.set(
+        B.x + D0.x * L * t + S0.x * L * spec.bend * t2 + N.x * L * Math.abs(spec.bow) * Math.sin(Math.PI * t),
+        B.y + D0.y * L * t + S0.y * L * spec.bend * t2 + N.y * L * Math.abs(spec.bow) * Math.sin(Math.PI * t),
+        B.z + D0.z * L * t + S0.z * L * spec.bend * t2 + N.z * L * Math.abs(spec.bow) * Math.sin(Math.PI * t)
+      );
+    }
+    function Tn(t, out) {
+      out.set(
+        D0.x * L + S0.x * 2 * L * spec.bend * t + N.x * L * Math.abs(spec.bow) * Math.PI * Math.cos(Math.PI * t),
+        D0.y * L + S0.y * 2 * L * spec.bend * t + N.y * L * Math.abs(spec.bow) * Math.PI * Math.cos(Math.PI * t),
+        D0.z * L + S0.z * 2 * L * spec.bend * t + N.z * L * Math.abs(spec.bow) * Math.PI * Math.cos(Math.PI * t)
+      ).normalize();
+    }
+    function widthShape(t) {
+      const s = Math.pow(Math.max(0, Math.sin(Math.PI * clamp(t, 0.002, 0.998))), 0.64);
+      const wob = 1 + 0.042 * Math.sin(t * TAU * 3.4 + ph) + 0.022 * Math.sin(t * TAU * 6.2 + ph * 0.7);
+      return Math.max(0, s * wob);
+    }
+    const Wdir = new THREE.Vector3();
+    const Tan = new THREE.Vector3();
+    const Cc = new THREE.Vector3();
+    const NormalAt = new THREE.Vector3();
+    function surfaceAt(t, v, out) {
+      C(t, Cc);
+      Tn(t, Tan);
+      Wdir.crossVectors(N, Tan).normalize();
+      NormalAt.crossVectors(Tan, Wdir).normalize();
+      // Let the leaf ribbon turn around its own midrib. This is what makes the
+      // long leaves catch light and overlap with real depth instead of sitting
+      // in a single flat fan.
+      const twistAngle = twist * t;
+      if (Math.abs(twistAngle) > 1e-5) {
+        const tw = Math.cos(twistAngle);
+        const ts = Math.sin(twistAngle);
+        const wx = Wdir.x * tw + NormalAt.x * ts;
+        const wy = Wdir.y * tw + NormalAt.y * ts;
+        const wz = Wdir.z * tw + NormalAt.z * ts;
+        Wdir.set(wx, wy, wz).normalize();
+        NormalAt.crossVectors(Tan, Wdir).normalize();
+      }
+      const ws = widthShape(t);
+      const w = leafWidth * ws * v;
+      const bow2 = Math.abs(spec.bow) * 0.65 * L * (1 - v * v) * ws;
+      out.set(
+        Cc.x + Wdir.x * w + NormalAt.x * bow2,
+        Cc.y + Wdir.y * w + NormalAt.y * bow2,
+        Cc.z + Wdir.z * w + NormalAt.z * bow2
+      );
+      out.userData = undefined;
+    }
+    const pTmp = new THREE.Vector3();
+    const nTmp = new THREE.Vector3();
+    const wTmp = new THREE.Vector3();
+    const p100 = new THREE.Vector3();
+
+    // category budgets
+    const nEdge = Math.round(cntBase * 0.05);
+    const nCenterVein = Math.round(cntBase * 0.07);
+    const nSideVeins = Math.round(cntBase * 0.11);
+    const nFill = cntBase - nEdge - nCenterVein - nSideVeins;
+
+    function makeFillPoint() {
+      const t = rng();
+      let v = rng() * 2 - 1;
+      // Slightly more particles near the midrib, where two leaf halves join.
+      if (rng() < 0.12) v *= 0.55;
+      surfaceAt(t, v, pTmp);
+      return { t, v };
+    }
+
+    for (let i = 0; i < nFill; i++) {
+      const { t, v } = makeFillPoint();
+      const thickness = randNormal(rng) * 0.015;
+      const diffuse = Math.max(0, NormalAt.x * LIGHT_DIR.x + NormalAt.y * LIGHT_DIR.y + NormalAt.z * LIGHT_DIR.z);
+      const normalLight = 0.76 + 0.36 * diffuse;
+      const px = pTmp.x + NormalAt.x * thickness + rng() * 0.002;
+      const py = pTmp.y + NormalAt.y * thickness + rng() * 0.002;
+      const pz = pTmp.z + NormalAt.z * thickness + rng() * 0.002;
+      let col = pick(PAL.leaf, rng);
+      if (rng() < 0.62) col = mixColor(col, pick(PAL.leafLight, rng), 0.28 + 0.36 * Math.abs(v));
+      if (Math.abs(v) > 0.78) col = mixColor(col, pick(PAL.leafLight, rng), 0.5);
+      if (t > 0.75) col = mixColor(col, pick(PAL.leafLight, rng), 0.32);
+      if (rng() < 0.035) col = mixColor(col, pick(PAL.vein, rng), 0.42);
+      const face = thickness > 0 ? 1.10 : 0.92;
+      col = scaleColor(col, (0.94 + 0.38 * rng()) * face * normalLight);
+      const pa = leafParticle(rng);
+      b.add(
+        px, py, pz, col,
+        pa.size, pa.alpha * (1.42 + 0.34 * Math.abs(v)),
+        phase, t, B.x, B.y, B.z, 3, rng()
+      );
+      leafParticles++;
+    }
+
+    // edge / rim
+    for (let i = 0; i < nEdge; i++) {
+      const t = qr(0.06, 0.96);
+      const v = (i % 2 === 0 ? 1 : -1) * qr(0.92, 1.0);
+      surfaceAt(t, v, pTmp);
+      const thickness = randNormal(rng) * 0.008;
+      const diffuse = Math.max(0, NormalAt.x * LIGHT_DIR.x + NormalAt.y * LIGHT_DIR.y + NormalAt.z * LIGHT_DIR.z);
+      const normalLight = 0.80 + 0.30 * diffuse;
+      let col = mixColor(pick(PAL.leaf, rng), pick(PAL.leafLight, rng), 0.52 + 0.25 * rng());
+      col = scaleColor(col, (0.84 + 0.22 * rng()) * normalLight);
+      const pa = leafParticle(rng);
+      b.add(
+        pTmp.x + NormalAt.x * thickness, pTmp.y + NormalAt.y * thickness, pTmp.z + NormalAt.z * thickness,
+        col, pa.size * 1.05, pa.alpha * 1.02, phase, t, B.x, B.y, B.z, 3, rng()
+      );
+      leafParticles++;
+    }
+
+    // central vein
+    for (let i = 0; i < nCenterVein; i++) {
+      const t = qr(0.02, 0.97);
+      const v = qr(-0.035, 0.035);
+      surfaceAt(t, v, pTmp);
+      const thickness = 0.010 + 0.008 * rng();
+      const diffuse = Math.max(0, NormalAt.x * LIGHT_DIR.x + NormalAt.y * LIGHT_DIR.y + NormalAt.z * LIGHT_DIR.z);
+      const normalLight = 0.84 + 0.28 * diffuse;
+      let col = pick(PAL.vein, rng);
+      if (rng() < 0.22) col = mixColor(col, PAL.leafLight[2], 0.35);
+      col = scaleColor(col, (0.8 + 0.22 * rng()) * normalLight);
+      const pa = leafParticle(rng);
+      b.add(
+        pTmp.x + NormalAt.x * thickness, pTmp.y + NormalAt.y * thickness, pTmp.z + NormalAt.z * thickness,
+        col, pa.size * 1.12, pa.alpha * 1.14, phase, t, B.x, B.y, B.z, 3, rng()
+      );
+      leafParticles++;
+    }
+
+    // lateral veins
+    const sidePairs = 5;
+    for (let p = 0; p < sidePairs; p++) {
+      const t0 = 0.12 + (p / sidePairs) * 0.64 + qr(-0.02, 0.02);
+      for (let side = -1; side <= 1; side += 2) {
+        const lineCount = Math.max(3, Math.round(nSideVeins / (sidePairs * 2)));
+        for (let j = 0; j < lineCount; j++) {
+          const k = (j + rng()) / lineCount;
+          const t = clamp(t0 + k * 0.13, 0.02, 0.97);
+          const v = side * (0.06 + k * 0.82);
+          surfaceAt(t, v, pTmp);
+          const thickness = 0.006 + 0.005 * rng();
+          const diffuse = Math.max(0, NormalAt.x * LIGHT_DIR.x + NormalAt.y * LIGHT_DIR.y + NormalAt.z * LIGHT_DIR.z);
+          const normalLight = 0.80 + 0.30 * diffuse;
+          let col = pick(PAL.vein, rng);
+          if (rng() < 0.3) col = mixColor(col, pick(PAL.leafLight, rng), 0.35);
+          col = scaleColor(col, (0.68 + 0.18 * rng()) * normalLight);
+          const pa = leafParticle(rng);
+          b.add(
+            pTmp.x + NormalAt.x * thickness, pTmp.y + NormalAt.y * thickness, pTmp.z + NormalAt.z * thickness,
+            col, pa.size * 1.02, pa.alpha * 0.92, phase, t, B.x, B.y, B.z, 3, rng()
+          );
+          leafParticles++;
+        }
+      }
+    }
+  }
+
+  leafSpecs.forEach((L, i) => addLeaf(L, i));
+
+  /* --------------------------------------------------------------------- */
+  /*  FLOWERS                                                              */
+  /* --------------------------------------------------------------------- */
+
+  function randomDirection(rng) {
+    const z = rng() * 2 - 1;
+    const a = rng() * TAU;
+    const s = Math.sqrt(Math.max(0, 1 - z * z));
+    return V3(Math.cos(a) * s, z, Math.sin(a) * s);
+  }
+
+  function addFlower(flower) {
+    const s = flower.scale;
+    const C = flower.center;
+    const X = flower.xAxis;
+    const Y = flower.yAxis;
+    const N = flower.normal;
+    const phase = flower.phase;
+    // Small, stable per-flower differences prevent the inflorescence from
+    // reading as repeated copies while keeping a coherent orchid family.
+    const flowerLengthJitter = randRange(rng, 0.94, 1.07);
+    const flowerWidthJitter = randRange(rng, 0.93, 1.08);
+    const nSepal = Math.max(190, Math.round(2460 * Math.pow(s, 1.65) * quality));
+    const nInner = Math.max(180, Math.round(2140 * Math.pow(s, 1.65) * quality));
+    const nLip = Math.max(180, Math.round(2360 * Math.pow(s, 1.65) * quality));
+    const nColumn = Math.max(80, Math.round(560 * Math.pow(s, 1.25) * quality));
+    const nCenter = Math.max(50, Math.round(400 * Math.pow(s, 1.15) * quality));
+
+    const palettePetal = {
+      base: PAL.petalDeep,
+      mid: PAL.petal,
+      edge: PAL.petalLight,
+      deep: PAL.petalDeep,
+      glint: PAL.glint,
+    };
+    const paletteInner = {
+      base: PAL.petal,
+      mid: PAL.petal,
+      edge: PAL.petalLight,
+      deep: PAL.petalDeep,
+      glint: PAL.glint,
+    };
+    const paletteLip = {
+      base: PAL.lipDark,
+      mid: PAL.lip,
+      edge: PAL.lipLight,
+      deep: PAL.lipDark,
+      glint: PAL.lipLight,
+    };
+
+    // Generic petal / sepal / lip-lobe builder in the flower's local frame.
+    function tepal(cfg) {
+      const cosA = Math.cos(cfg.angle);
+      const sinA = Math.sin(cfg.angle);
+      const base = pick(cfg.palette.base, rng);
+      const mid = pick(cfg.palette.mid, rng);
+      const edge = pick(cfg.palette.edge, rng);
+      const deep = pick(cfg.palette.deep, rng);
+      const glint = pick(cfg.palette.glint, rng);
+      const L = cfg.length * flowerLengthJitter * randRange(rng, 0.975, 1.025);
+      const W = cfg.halfWidth * flowerWidthJitter * randRange(rng, 0.95, 1.055);
+      const count = cfg.count;
+      for (let i = 0; i < count; i++) {
+        // Keep most samples as surface coverage, but reserve some for the
+        // silhouette rim and a few fine veins.  This makes the petal edge
+        // crisp and gives the lip / sepals readable botanical texture without
+        // adding another particle system.
+        const detailRole = i % 20;
+        let u, v;
+        if (detailRole === 0) {
+          // A restrained silhouette rim: the petal remains a cloud, not an outline drawing.
+          u = 0.004 + 0.992 * rng();
+          v = (rng() < 0.5 ? -1 : 1) * (0.91 + rng() * 0.09);
+        } else if (detailRole === 1 || detailRole === 2) {
+          // Fine vein accents, softly embedded in the granular surface.
+          const veins = [-0.62, -0.30, 0.0, 0.30, 0.62];
+          u = 0.008 + 0.984 * rng();
+          v = clamp(veins[Math.floor(rng() * veins.length)] + randNormal(rng) * 0.030, -0.985, 0.985);
+        } else {
+          // 85% body coverage: dense centre, softly thinning toward the rim.
+          u = 0.004 + 0.992 * rng();
+          v = rng() * 2 - 1;
+          if (rng() < 0.34) v *= 0.58;
+        }
+        const av = Math.abs(v);
+        const sinU = Math.max(0, Math.sin(Math.PI * u));
+        const shape = Math.pow(sinU, cfg.shapePower);
+        const ruffleF = 1 + cfg.ruffle * Math.sin((u * (cfg.ruffleFreq || 2.6) + cfg.phase) * TAU) * (0.55 + 0.45 * av);
+        const ruffleWidth = Math.max(0.2, ruffleF);
+        const width = W * shape * ruffleWidth;
+        const radial = u * L;
+        const lateral = v * width;
+        const lx = cosA * radial - sinA * lateral;
+        const ly = sinA * radial + cosA * lateral;
+        let lz = cfg.zBase + cfg.tipCurl * u * u + cfg.cup * Math.cos(v * Math.PI * 0.5) * shape + cfg.arch * Math.sin(Math.PI * u);
+        lz += randNormal(rng) * 0.014 + randRange(rng, -0.003, 0.003);
+
+        // Local surface normal from the petal parametrisation, then a soft
+        // fixed key light. This is what turns a pink-white glow into readable
+        // cupped petals with a lit side and a receding side.
+        const dShape = cfg.shapePower * Math.pow(Math.max(sinU, 0.02), cfg.shapePower - 1) *
+          Math.cos(Math.PI * u) * Math.PI;
+        const dLateralU = v * W * dShape * ruffleWidth;
+        const dLxU = cosA * L - sinA * dLateralU;
+        const dLyU = sinA * L + cosA * dLateralU;
+        const dLzU = 2 * cfg.tipCurl * u + cfg.cup * Math.cos(v * Math.PI * 0.5) * dShape +
+          cfg.arch * Math.PI * Math.cos(Math.PI * u);
+        const dLxV = -sinA * width;
+        const dLyV = cosA * width;
+        const dLzV = cfg.cup * (-Math.sin(v * Math.PI * 0.5) * Math.PI * 0.5) * shape;
+        let nx = dLyU * dLzV - dLzU * dLyV;
+        let ny = dLzU * dLxV - dLxU * dLzV;
+        let nz = dLxU * dLyV - dLyU * dLxV;
+        const nLen = Math.hypot(nx, ny, nz) || 1;
+        nx /= nLen;
+        ny /= nLen;
+        nz /= nLen;
+        const wnx = X.x * nx + Y.x * ny + N.x * nz;
+        const wny = X.y * nx + Y.y * ny + N.y * nz;
+        const wnz = X.z * nx + Y.z * ny + N.z * nz;
+        const diffuse = Math.max(0, wnx * LIGHT_DIR.x + wny * LIGHT_DIR.y + wnz * LIGHT_DIR.z);
+        const normalLight = 0.82 + 0.28 * diffuse;
+
+        const px = C.x + X.x * lx + Y.x * ly + N.x * lz;
+        const py = C.y + X.y * lx + Y.y * ly + N.y * lz;
+        const pz = C.z + X.z * lx + Y.z * ly + N.z * lz;
+
+        const pa = flowerParticle(rng);
+        let col;
+        if (cfg.lip) {
+          col = mixColor(base, mid, smoothstep(0.0, 0.58, u));
+          col = mixColor(col, edge, 0.62 * smoothstep(0.60, 1.0, av) + 0.18 * smoothstep(0.8, 1.0, u));
+          col = mixColor(col, deep, 0.26 * (1 - smoothstep(0.0, 0.3, u)));
+        } else {
+          col = mixColor(base, mid, smoothstep(0.0, 0.55, u));
+          col = mixColor(col, edge, 0.60 * smoothstep(0.55, 1.0, av) + 0.22 * smoothstep(0.82, 1.0, u));
+          col = mixColor(col, deep, 0.34 * (1 - smoothstep(0.0, 0.24, u)));
+        }
+        if (rng() < 0.04 + 0.025 * av) col = mixColor(col, glint, 0.42 + 0.34 * rng());
+        if (rng() < 0.04) col = mixColor(col, deep, 0.34 + 0.2 * rng());
+        if (detailRole < 2) {
+          col = mixColor(col, edge, 0.16);
+        } else if (detailRole < 4) {
+          col = mixColor(col, glint, 0.10 + 0.08 * rng());
+        }
+        col = scaleColor(col, (0.84 + 0.28 * rng()) * normalLight);
+
+        const alpha = pa.alpha * cfg.alphaScale * (0.94 + 0.14 * av) * (detailRole < 2 ? 1.06 : 1.0);
+        b.add(
+          px, py, pz,
+          col,
+          pa.size,
+          alpha,
+          phase + cfg.phaseOffset + u * 0.04,
+          cfg.flex,
+          C.x, C.y, C.z,
+          cfg.kind,
+          rng()
+        );
+        flowerParticles++;
+      }
+    }
+
+    const petalPhase = phase * 0.13;
+    // three outer tepals (sepals) — dorsal + two laterals
+    tepal({
+      angle: Math.PI * 0.5 + randRange(rng, -0.06, 0.06),
+      length: s * 0.56 * randRange(rng, 0.95, 1.06),
+      halfWidth: s * 0.156 * randRange(rng, 0.9, 1.1),
+      count: nSepal, shapePower: 0.62,
+      zBase: -0.095, tipCurl: randRange(rng, -0.36, -0.14),
+      cup: randRange(rng, 0.045, 0.09), arch: randRange(rng, 0.02, 0.06),
+      ruffle: randRange(rng, 0.025, 0.065), ruffleFreq: 2.8,
+      phase: petalPhase + 0.0, phaseOffset: 0.0, alphaScale: 0.95,
+      palette: palettePetal, kind: 4, flex: 0.88, lip: false,
+    });
+    tepal({
+      angle: Math.PI * 7 / 6 + randRange(rng, -0.06, 0.06),
+      length: s * 0.54 * randRange(rng, 0.95, 1.06),
+      halfWidth: s * 0.146 * randRange(rng, 0.9, 1.1),
+      count: nSepal, shapePower: 0.68,
+      zBase: -0.10, tipCurl: randRange(rng, -0.38, -0.15),
+      cup: randRange(rng, 0.045, 0.085), arch: randRange(rng, 0.025, 0.06),
+      ruffle: randRange(rng, 0.03, 0.06), ruffleFreq: 2.7,
+      phase: petalPhase + 0.4, phaseOffset: 0.4, alphaScale: 0.95,
+      palette: palettePetal, kind: 4, flex: 0.88, lip: false,
+    });
+    tepal({
+      angle: Math.PI * 11 / 6 + randRange(rng, -0.06, 0.06),
+      length: s * 0.54 * randRange(rng, 0.95, 1.06),
+      halfWidth: s * 0.146 * randRange(rng, 0.9, 1.1),
+      count: nSepal, shapePower: 0.68,
+      zBase: -0.10, tipCurl: randRange(rng, -0.38, -0.15),
+      cup: randRange(rng, 0.045, 0.085), arch: randRange(rng, 0.025, 0.06),
+      ruffle: randRange(rng, 0.03, 0.06), ruffleFreq: 2.9,
+      phase: petalPhase + 0.75, phaseOffset: 0.75, alphaScale: 0.95,
+      palette: palettePetal, kind: 4, flex: 0.88, lip: false,
+    });
+
+    // two inner petals
+    tepal({
+      angle: Math.PI / 6 + randRange(rng, -0.07, 0.07),
+      length: s * 0.475 * randRange(rng, 0.94, 1.06),
+      halfWidth: s * 0.174 * randRange(rng, 0.9, 1.15),
+      count: nInner, shapePower: 0.50,
+      zBase: -0.018, tipCurl: randRange(rng, -0.16, 0.03),
+      cup: randRange(rng, 0.08, 0.125), arch: randRange(rng, 0.03, 0.055),
+      ruffle: randRange(rng, 0.04, 0.075), ruffleFreq: 3.1,
+      phase: petalPhase + 1.1, phaseOffset: 1.1, alphaScale: 1.0,
+      palette: paletteInner, kind: 5, flex: 0.86, lip: false,
+    });
+    tepal({
+      angle: Math.PI * 5 / 6 + randRange(rng, -0.07, 0.07),
+      length: s * 0.475 * randRange(rng, 0.94, 1.06),
+      halfWidth: s * 0.174 * randRange(rng, 0.9, 1.15),
+      count: nInner, shapePower: 0.50,
+      zBase: -0.018, tipCurl: randRange(rng, -0.16, 0.03),
+      cup: randRange(rng, 0.08, 0.125), arch: randRange(rng, 0.03, 0.055),
+      ruffle: randRange(rng, 0.04, 0.075), ruffleFreq: 3.0,
+      phase: petalPhase + 1.45, phaseOffset: 1.45, alphaScale: 1.0,
+      palette: paletteInner, kind: 5, flex: 0.86, lip: false,
+    });
+
+    // labellum — three lobes: a longer central tongue and two curling side lobes.
+    const nLipCenter = Math.max(70, Math.round(nLip * 0.50));
+    const nLipSide = Math.max(40, Math.round(nLip * 0.25));
+    tepal({
+      angle: -Math.PI / 2 + randRange(rng, -0.08, 0.08),
+      length: s * 0.34 * randRange(rng, 0.97, 1.08),
+      halfWidth: s * 0.11 * randRange(rng, 0.94, 1.1),
+      count: nLipCenter, shapePower: 0.42,
+      zBase: 0.12, tipCurl: randRange(rng, 0.13, 0.23),
+      cup: randRange(rng, 0.11, 0.18), arch: randRange(rng, 0.035, 0.08),
+      ruffle: randRange(rng, 0.08, 0.14), ruffleFreq: 3.4,
+      phase: petalPhase + 1.8, phaseOffset: 1.8, alphaScale: 1.18,
+      palette: paletteLip, kind: 6, flex: 0.82, lip: true,
+    });
+    tepal({
+      angle: -Math.PI / 2 - 0.72 + randRange(rng, -0.06, 0.06),
+      length: s * 0.25 * randRange(rng, 0.92, 1.08),
+      halfWidth: s * 0.11 * randRange(rng, 0.92, 1.1),
+      count: nLipSide, shapePower: 0.48,
+      zBase: 0.145, tipCurl: randRange(rng, 0.10, 0.18),
+      cup: randRange(rng, 0.13, 0.19), arch: randRange(rng, 0.04, 0.08),
+      ruffle: randRange(rng, 0.1, 0.16), ruffleFreq: 3.3,
+      phase: petalPhase + 2.15, phaseOffset: 2.15, alphaScale: 1.15,
+      palette: paletteLip, kind: 6, flex: 0.82, lip: true,
+    });
+    tepal({
+      angle: -Math.PI / 2 + 0.72 + randRange(rng, -0.06, 0.06),
+      length: s * 0.25 * randRange(rng, 0.92, 1.08),
+      halfWidth: s * 0.11 * randRange(rng, 0.92, 1.1),
+      count: nLipSide, shapePower: 0.48,
+      zBase: 0.145, tipCurl: randRange(rng, 0.10, 0.18),
+      cup: randRange(rng, 0.13, 0.19), arch: randRange(rng, 0.04, 0.08),
+      ruffle: randRange(rng, 0.1, 0.16), ruffleFreq: 3.2,
+      phase: petalPhase + 2.5, phaseOffset: 2.5, alphaScale: 1.15,
+      palette: paletteLip, kind: 6, flex: 0.82, lip: true,
+    });
+
+    // column — a short pale orchid column protruding toward the viewer.
+    const localColumn = [
+      V3(0, -0.040, -0.02),
+      V3(0.006, -0.065, 0.060),
+      V3(0, -0.020, 0.150),
+      V3(-0.004, 0.020, 0.220),
+    ].map((p) => V3(
+      C.x + X.x * p.x * s + Y.x * p.y * s + N.x * p.z * s,
+      C.y + X.y * p.x * s + Y.y * p.y * s + N.y * p.z * s,
+      C.z + X.z * p.x * s + Y.z * p.y * s + N.z * p.z * s
+    ));
+    const columnCurve = new THREE.CatmullRomCurve3(localColumn, false, "centripetal");
+    const columnTube = prepareTube(THREE, columnCurve, 18, 8);
+    addTubeParticles(
+      columnTube,
+      nColumn,
+      (u) => s * lerp(0.032, 0.050, Math.sin(u * Math.PI * 0.82)) * (1 - 0.16 * u),
+      (u, shade) => {
+        let col = pick(PAL.stemLight, rng);
+        if (rng() < 0.50) col = mixColor(col, pick(PAL.petalLight, rng), 0.48);
+        if (u > 0.68) col = mixColor(col, pick(PAL.warm, rng), (u - 0.68) * 2.6);
+        return scaleColor(col, 0.85 + 0.3 * shade);
+      },
+      { particleFn: () => greenParticle(rng), phase, origin: C, kind: 7 }
+    );
+    columnTube.geometry.dispose();
+    flowerParticles += nColumn;
+
+    // throat / anther / pollinia details
+    function addWarmCluster(localPos, radius, count, sizeMul = 1.4) {
+      for (let i = 0; i < count; i++) {
+        const dir = randomDirection(rng);
+        const rr = radius * (0.35 + 0.65 * Math.pow(rng(), 0.4));
+        const lx = localPos.x + dir.x * rr;
+        const ly = localPos.y + dir.y * rr;
+        const lz = localPos.z + dir.z * rr;
+        const px = C.x + X.x * lx * s + Y.x * ly * s + N.x * lz * s;
+        const py = C.y + X.y * lx * s + Y.y * ly * s + N.y * lz * s;
+        const pz = C.z + X.z * lx * s + Y.z * ly * s + N.z * lz * s;
+        let col = pick(PAL.warm, rng);
+        if (rng() < 0.25) col = mixColor(col, pick(PAL.lipLight, rng), 0.45);
+        if (rng() < 0.05) col = mixColor(col, pick(PAL.glint, rng), 0.38);
+        const pa = flowerParticle(rng);
+        b.add(
+          px, py, pz, scaleColor(col, 0.93 + 0.28 * rng()),
+          pa.size * sizeMul * (0.85 + 0.3 * rng()),
+          pa.alpha * 1.1,
+          phase + 2.8, 0.55, C.x, C.y, C.z, 8, rng()
+        );
+        flowerParticles++;
+      }
+    }
+    const nThroat = Math.max(30, Math.round(nCenter * 0.45));
+    addWarmCluster(V3(0.0, -0.045, 0.10), 0.058, nThroat, 1.18);
+    const nCap = Math.max(16, Math.round(nCenter * 0.16));
+    addWarmCluster(V3(0.0, 0.030, 0.225), 0.032, nCap, 1.15);
+
+    // fine stamen filaments
+    const nFilaments = 5;
+    const perFilament = Math.max(5, Math.round((nCenter * 0.45) / nFilaments));
+    for (let f = 0; f < nFilaments; f++) {
+      const bx = randRange(rng, -0.045, 0.045);
+      const by = randRange(rng, -0.065, -0.01);
+      const tx = randRange(rng, -0.075, 0.075);
+      const ty = randRange(rng, -0.015, 0.11);
+      const tz = randRange(rng, 0.22, 0.29);
+      for (let j = 0; j < perFilament; j++) {
+        const k = (j + rng()) / perFilament;
+        const lx = lerp(bx, tx, k) + randRange(rng, -0.006, 0.006);
+        const ly = lerp(by, ty, k) + randRange(rng, -0.006, 0.006);
+        const lz = lerp(0.085, tz, k) + randRange(rng, -0.006, 0.006);
+        const px = C.x + X.x * lx * s + Y.x * ly * s + N.x * lz * s;
+        const py = C.y + X.y * lx * s + Y.y * ly * s + N.y * lz * s;
+        const pz = C.z + X.z * lx * s + Y.z * ly * s + N.z * lz * s;
+        let col = pick(PAL.warm, rng);
+        if (rng() < 0.35) col = mixColor(col, pick(PAL.petalLight, rng), 0.45);
+        const pa = flowerParticle(rng);
+        b.add(
+          px, py, pz, col,
+          Math.max(0.007, pa.size * 1.1),
+          pa.alpha * 1.08,
+          phase + 2.8 + f * 0.11, 0.45, C.x, C.y, C.z, 8, rng()
+        );
+        flowerParticles++;
+      }
+    }
+
+    // a small green calyx behind the flower
+    const calCount = Math.max(18, Math.round(90 * quality * Math.pow(s, 1.2)));
+    const back = C.clone().addScaledVector(N, -0.095 * s);
+    for (let i = 0; i < calCount; i++) {
+      const dir = randomDirection(rng);
+      const rr = s * 0.075 * (0.25 + 0.75 * Math.pow(rng(), 0.45));
+      const p = back.clone().addScaledVector(dir, rr);
+      let col = pick(PAL.stem, rng);
+      if (rng() < 0.45) col = mixColor(col, pick(PAL.stemLight, rng), 0.35);
+      const pa = greenParticle(rng);
+      b.add(
+        p.x, p.y, p.z, scaleColor(col, 0.95 + 0.2 * rng()),
+        pa.size * 1.1, pa.alpha * 0.98, phase + 3.2, 0, back.x, back.y, back.z, 11, rng()
+      );
+      flowerParticles++;
+    }
+  }
+
+  flowers.forEach((fl) => addFlower(fl));
+
+  /* --------------------------------------------------------------------- */
+  /*  BUDS — the raceme tips continue beyond the visible reference crop    */
+  /* --------------------------------------------------------------------- */
+
+  function addBud(center, axis, scale, budPhase) {
+    const ax = axis.clone().normalize();
+    const ref = Math.abs(ax.y) > 0.92 ? V3(1, 0, 0) : V3(0, 1, 0);
+    const u = new THREE.Vector3().crossVectors(ref, ax);
+    if (u.lengthSq() < 1e-8) u.set(1, 0, 0);
+    u.normalize();
+    const v = new THREE.Vector3().crossVectors(ax, u).normalize();
+    const length = 0.20 * scale;
+    const radius = 0.076 * scale;
+    const count = Math.max(70, Math.round(340 * quality * Math.pow(scale, 1.3)));
+
+    for (let i = 0; i < count; i++) {
+      const t = 0.03 + 0.94 * Math.pow(rng(), 0.9);
+      const profile = Math.pow(Math.max(0.001, Math.sin(Math.PI * clamp(t, 0.02, 0.98))), 0.72);
+      const shell = rng() < 0.28 ? 0.35 + 0.45 * rng() : 0.80 + 0.20 * rng();
+      const ang = rng() * TAU + t * 2.4;
+      const rr = radius * profile * shell;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      const px = center.x + ax.x * length * t + (u.x * ca + v.x * sa) * rr;
+      const py = center.y + ax.y * length * t + (u.y * ca + v.y * sa) * rr;
+      const pz = center.z + ax.z * length * t + (u.z * ca + v.z * sa) * rr;
+
+      let col = pick(PAL.stem, rng);
+      if (rng() < 0.55) col = mixColor(col, pick(PAL.stemLight, rng), 0.18 + 0.32 * rng());
+      const tipMix = smoothstep(0.28, 0.94, t);
+      col = mixColor(col, pick(PAL.petal, rng), tipMix * (0.42 + 0.38 * rng()));
+      if (t > 0.78) col = mixColor(col, pick(PAL.petalLight, rng), (t - 0.78) * 2.0);
+      if (t > 0.8 && rng() < 0.05) col = mixColor(col, pick(PAL.amber, rng), 0.45);
+      if (rng() < 0.035) col = mixColor(col, pick(PAL.glint, rng), 0.55);
+      col = scaleColor(col, 0.84 + 0.26 * rng());
+
+      const pa = greenParticle(rng);
+      b.add(
+        px, py, pz,
+        col,
+        pa.size * 0.98,
+        pa.alpha * 0.86,
+        budPhase + t * 0.25,
+        0.48,
+        center.x, center.y, center.z,
+        12,
+        rng()
+      );
+    }
+
+    const calCount = Math.max(20, Math.round(70 * quality * Math.pow(scale, 1.2)));
+    for (let i = 0; i < calCount; i++) {
+      const ang = rng() * TAU;
+      const rr = radius * (0.70 + 0.45 * rng());
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      const along = (rng() * 0.05 - 0.01) * scale;
+      const px = center.x + ax.x * along + (u.x * ca + v.x * sa) * rr;
+      const py = center.y + ax.y * along + (u.y * ca + v.y * sa) * rr;
+      const pz = center.z + ax.z * along + (u.z * ca + v.z * sa) * rr;
+      let col = pick(PAL.stem, rng);
+      if (rng() < 0.5) col = mixColor(col, pick(PAL.stemLight, rng), 0.35);
+      const pa = greenParticle(rng);
+      b.add(
+        px, py, pz, scaleColor(col, 0.9 + 0.24 * rng()),
+        pa.size * 1.02, pa.alpha * 0.9,
+        budPhase, 0,
+        center.x, center.y, center.z,
+        11, rng()
+      );
+    }
+
+    budCount++;
+    budParticles += count + calCount;
+  }
+
+  {
+    const budScales = [0.88, 0.88, 0.82, 0.74, 0.72];
+    branches.forEach((br, index) => {
+      const tip = br.curve.getPointAt(1.0);
+      const axis = br.curve.getTangentAt(1.0).clone().add(V3(0, 0.18, 0)).normalize();
+      addBud(tip, axis, budScales[index], rng() * TAU);
+    });
+  }
+
+  /* --------------------------------------------------------------------- */
+  /*  floating dust / pollen specks                                        */
+  /* --------------------------------------------------------------------- */
+
+  {
+    const count = qCount(560);
+    const bx0 = -2.1, bx1 = 2.1;
+    const by0 = -0.85, by1 = 5.95;
+    const bz0 = -0.95, bz1 = 0.95;
+    for (let i = 0; i < count; i++) {
+      const x = randRange(rng, bx0, bx1);
+      const y = randRange(rng, by0, by1);
+      const z = randRange(rng, bz0, bz1);
+      let col = pick(PAL.dust, rng);
+      if (rng() < 0.25) col = pick(PAL.dustGreen, rng);
+      const pa = dustParticle(rng);
+      b.add(
+        x, y, z, scaleColor(col, 0.8 + 0.3 * rng()), pa.size, pa.alpha,
+        rng() * TAU, rng(), x, y, z, 10, rng()
+      );
+      dustParticles++;
+    }
+  }
+
+  const data = b.trim();
+
+  // Exact inventory (after generation) for the app / test reporting.
+  const stats = {
+    quality,
+    particles: data.count,
+    flowers: flowers.length,
+    buds: budCount,
+    branches: branches.length,
+    leaves: leafSpecs.length,
+    roots: rootCount,
+    rootlets: rootletCount,
+    byKind: {
+      stem: stemParticles,
+      root: rootParticles,
+      leaf: leafParticles,
+      flower: flowerParticles,
+      bud: budParticles,
+      dust: dustParticles,
+    },
+  };
+
+  return {
+    ...data,
+    center: [
+      (data.bounds.min[0] + data.bounds.max[0]) * 0.5,
+      (data.bounds.min[1] + data.bounds.max[1]) * 0.5,
+      (data.bounds.min[2] + data.bounds.max[2]) * 0.5,
+    ],
+    plantCenter: [
+      (data.plantBounds.min[0] + data.plantBounds.max[0]) * 0.5,
+      (data.plantBounds.min[1] + data.plantBounds.max[1]) * 0.5,
+      (data.plantBounds.min[2] + data.plantBounds.max[2]) * 0.5,
+    ],
+    stats,
+    plant: {
+      flowerCenters: flowers.map((f) => ({
+        id: f.id,
+        position: [f.center.x, f.center.y, f.center.z],
+        scale: f.scale,
+      })),
+    },
+  };
+}
+
+    return buildOrchid;
+  })();
+
+
+    const CONFIG = {
+      maxParticles: 40000,
+      defaultParticles: 272000,
+      structure: {
+        mainVines: 1,
+        primaryBranches: 5,
+        secondaryTwigs: 7,
+        leaves: 7,
+        buds: 5,
+        mainFlowers: 1,
+        mediumFlowers: 7,
+        smallFlowers: 8,
+      },
+      colors: {
+        // 统一植物色彩：鼠尾草绿、橄榄绿、雾紫与柔和花粉色
+        cyanGreen: '#42A85A',
+        deepGreen: '#14532D',
+        lakeBlue: '#5D9A78',
+        magenta: '#D76AAE',
+        softPink: '#E89BCB',
+        lavender: '#B8A0E8',
+        deepBlue: '#7165A9',
+        gooseYellow: '#E9A85A',
+        seedLime: '#B4C985',
+        seedOlive: '#71864D',
+        seedMembrane: '#D9D9D0',
+        mintGreen: '#D1DDB1',
+        creamWhite: '#F5F1E8',
+        budTipPink: '#D99BCB',
+        budViolet: '#987BAF',
+      },
+      timing: {
+        colorDelay: 2.0,
+        colorFadeIn: 3.0,
+        seedGather: 5.0,
+        germinate: 5.0,
+        grow: 8.0,
+        bloom: 7.0,
+        observe: 1.4,
+        eyeOpen: 2.0,
+        eyeView: 12.0,
+        dissolve: 5.0,
+        result: 5.0,
+        seedDecayRate: 0.22,
+        germDecayRate: 0.20,
+      },
+      hand: {
+        fistThreshold: 0.30, fistRelease: 0.40,
+        openThreshold: 0.72, openRelease: 0.62,
+        smoothing: 0.22,
+      },
+      camera: {
+        baseY: 0.20, fov: 38, distance: 6.6, followLag: 0.22,
+        // Full-plant framing during BLOOM / OBSERVE: keep the root crown,
+        // lower leaves and upper racemes inside the frame before the eye close-up.
+        bloomY: 1.18, bloomDistance: 7.25,
+        observeDistance: 7.40,
+        eyeYOffset: 0.28, eyeDistance: 4.50,
+        fitHalfWidth: 2.05,
+        bloomOrbitYaw: -0.10, bloomOrbitPitch: 0.045,
+        observeYaw: -0.15, observePitch: 0.065,
+        orbitYawRange: 1.52, orbitPitchLow: -0.52, orbitPitchHigh: 1.02,
+        observePanX: 0.52, observePanY: 0.30, observeResponse: 0.060,
+      },
+      mediapipe: {
+        visionBundles: [
+          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs',
+          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/vision_bundle.mjs',
+          'https://unpkg.com/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs',
+        ],
+        wasmDirs: [
+          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm',
+          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm',
+          'https://unpkg.com/@mediapipe/tasks-vision@0.10.14/wasm',
+        ],
+        handModels: [
+          'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+          'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task',
+          './assets/mediapipe/hand_landmarker.task',
+        ],
+        faceModels: [
+          'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
+          './assets/mediapipe/face_landmarker.task',
+        ],
+      },
+      defaultParams: { count: 272000, size: 1.0, brightness: 1.0, breathAmp: 1.0, breathSpeed: 1.0, handForce: 1.0 },
+    };
+
+    const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const easeInOutCubic = (t) => { const x = clamp(t); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+    const mulberry32 = (seed) => {
+      let a = seed >>> 0;
+      return function () {
+        a |= 0; a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    };
+    const formatMMSS = (s) => {
+      const n = Math.max(0, Math.floor(s));
+      return `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
+    };
+    const hexToRgb = (hex) => {
+      const n = parseInt(hex.replace('#', ''), 16);
+      return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+    };
+
+
+  // -------------------------------------------------------------------------
+  //  Gaze Farm × DIGITAL ORCHID integration
+  // -------------------------------------------------------------------------
+/**
+ * OrchidGarden — mounts the completed DIGITAL ORCHID particle plant inside the
+ * Gaze Farm page. The legacy particle field is reduced to its seed / growing
+ * bud / eye layers; those layers keep their original hand, blink and stage
+ * logic. The mature plant itself is the new orchid, transformed into the old
+ * scene's coordinate frame and revealed by the existing GROW / BLOOM / DISSOLVE
+ * progression.
+ */
+function installOrchidGarden(env) {
+  const { THREE, buildDigitalOrchid, clamp, lerp } = env;
+
+  // Old scene frame: the legacy plant ran from y -1.10 to 3.49 (camera sits at
+  // z = 6.6 looking at x = 0). Keep the same final vertical envelope so the
+  // existing follow camera and hand/blink experience remain valid.
+  const TARGET_BOTTOM = -1.10;
+  const TARGET_TOP = 3.49;
+  const OLD_MAIN_FLOWER_RADIUS = 0.37;
+  const FOCUS_DEPTH = 6.6;
+
+  const ORCHID_GAZE_VERTEX = /* glsl */ `
+    uniform float uTime;
+    uniform float uPointScale;
+    uniform float uSizeScale;
+    uniform float uAlphaScale;
+    uniform float uGrow;
+    uniform float uBloom;
+    uniform float uDissolve;
+    uniform float uActiveFraction;
+    uniform float uBrightness;
+    uniform float uPlantMinY;
+    uniform float uPlantMaxY;
+    uniform float uBreathAmp;
+    uniform vec2 uHandPos;
+    uniform float uHandInfluence;
+    uniform float uEyeOpen;
+    uniform vec3 uEyeHost;
+
+    attribute vec3 aColor;
+    attribute vec3 aOrigin;
+    attribute float aSize;
+    attribute float aAlpha;
+    attribute float aPhase;
+    attribute float aFlex;
+    attribute float aKind;
+    attribute float aSeed;
+
+    varying vec3 vColor;
+    varying float vAlpha;
+    varying float vSeed;
+    varying float vKind;
+    varying float vViewDepth;
+
+    void main() {
+      vec3 rest = position;
+      vec3 p = rest;
+      float t = uTime;
+      float visibility = 1.0;
+      float growthPulse = 0.0;
+      float yNorm = clamp(
+        (rest.y - uPlantMinY) / max(0.001, uPlantMaxY - uPlantMinY),
+        0.0, 1.0
+      );
+
+      bool isFlower = aKind > 3.5 && aKind < 8.5;
+      bool isDust = aKind > 9.5 && aKind < 10.5;
+
+      // GROW: roots, stem, branches, leaves, pedicels, nodes and buds rise
+      // from their own origins. BLOOM: flowers open from their centres.
+      if (!isFlower && !isDust) {
+        float originNorm = clamp(
+          (aOrigin.y - uPlantMinY) / max(0.001, uPlantMaxY - uPlantMinY),
+          0.0, 1.0
+        );
+        float localGrow;
+        if (aKind < 3.5 || (aKind > 8.5 && aKind < 9.5)) {
+          // aFlex is the local longitudinal parameter of each stem / branch /
+          // root / leaf / pedicel. Grow each one from its own base toward its
+          // tip; branches and leaves start later than the main axis.
+          float start = 0.065;
+          float dur = 0.58;
+          if (aKind > 0.5 && aKind < 1.5) {
+            start = 0.13 + 0.31 * originNorm; dur = 0.23;
+          } else if (aKind > 1.5 && aKind < 2.5) {
+            start = 0.035 + 0.14 * originNorm; dur = 0.24;
+          } else if (aKind > 2.5 && aKind < 3.5) {
+            start = 0.16 + 0.33 * originNorm; dur = 0.20;
+          } else if (aKind > 8.5 && aKind < 9.5) {
+            start = 0.19 + 0.30 * originNorm; dur = 0.20;
+          }
+          float raw = clamp((uGrow - start) / dur, 0.0, 1.0);
+          // A firm push: the tip travels quickly, then arrives and holds.
+          float tip = 1.0 - pow(1.0 - raw, 2.7);
+          localGrow = smoothstep(aFlex - 0.045, aFlex + 0.012, tip)
+                    * smoothstep(start - 0.008, start + 0.012, uGrow);
+          p = mix(aOrigin, p, localGrow);
+
+          // Turgid, upright growing tissue: young leaves and branch tips are
+          // held higher (and drawn slightly inward) while they unfurl, then
+          // settle back to their mature pose. This is vertical force, not an
+          // ambient sway.
+          if (raw > 0.0 && raw < 1.0) {
+            float turgor = sin(3.14159265 * pow(raw, 0.85));
+            if (aKind > 2.5 && aKind < 3.5) {
+              p.y += turgor * (0.055 + 0.20 * aFlex);
+              vec3 leafRel = p - aOrigin;
+              float tighten = turgor * aFlex * 0.075;
+              p.x = aOrigin.x + leafRel.x * (1.0 - tighten);
+              p.z = aOrigin.z + leafRel.z * (1.0 - tighten);
+            } else if (aKind > 0.5 && aKind < 1.5) {
+              p.y += turgor * aFlex * 0.075;
+            } else if (aKind > 8.5 && aKind < 9.5) {
+              p.y += turgor * aFlex * 0.055;
+            }
+          }
+          // A short, damped axial extension after arrival: stored elastic
+          // tension releases once, then the branch holds its line.
+          float settleT = (uGrow - (start + dur)) / 0.20;
+          if (settleT > 0.0 && settleT < 1.0) {
+            float spring = sin(6.2831853 * settleT) * exp(-3.2 * settleT);
+            float along = 0.018 + 0.016 * aFlex;
+            p = aOrigin + (p - aOrigin) * (1.0 + spring * along);
+          }
+        } else {
+          // Tiny nodes, calyces and buds have no meaningful local axis; they
+          // appear when the growth front reaches their final height.
+          float appear = 0.10 + 0.62 * yNorm;
+          localGrow = smoothstep(appear - 0.08, appear + 0.025, uGrow) * step(0.0001, uGrow);
+          p = mix(aOrigin, p, localGrow);
+        }
+        visibility *= localGrow;
+        // Fresh particles at the advancing tip catch a little more light;
+        // established wood and the finished flower remain unchanged.
+        growthPulse = sin(3.14159265 * clamp(localGrow, 0.0, 1.0));
+      } else if (isFlower) {
+        float originNorm = clamp(
+          (aOrigin.y - uPlantMinY) / max(0.001, uPlantMaxY - uPlantMinY),
+          0.0, 1.0
+        );
+        float order = 0.12 + 0.50 * originNorm;
+        float localBloom = smoothstep(order, order + 0.30, uBloom);
+        // Let a small hint of folded petals appear near the end of GROW, so
+        // the flower heads are never just bare stalks before BLOOM begins.
+        float budHint = smoothstep(0.28, 1.0, uGrow) * 0.16;
+        float openAmt = max(localBloom, budHint);
+        p = mix(aOrigin, p, openAmt);
+        visibility *= openAmt;
+      } else {
+        visibility *= smoothstep(0.22, 0.78, uGrow);
+      }
+
+      float heightF = clamp((p.y - uPlantMinY) / max(0.001, uPlantMaxY - uPlantMinY), 0.0, 1.0);
+
+      // The existing hand control becomes a gentle lean of the upper plant.
+      p.x += (uHandPos.x - 0.5) * 0.26 * uHandInfluence * heightF * heightF;
+      p.y += (0.5 - uHandPos.y) * 0.10 * uHandInfluence * heightF;
+
+      // Same near-invisible air movement as the standalone orchid.
+      float windX = sin(t * 0.19 + p.y * 0.42) * 0.023
+                  + sin(t * 0.095 + p.y * 0.18 + 1.7) * 0.007;
+      float windZ = cos(t * 0.16 + p.y * 0.34 + 0.6) * 0.013;
+      p.x += windX * heightF * heightF * uBreathAmp;
+      p.z += windZ * heightF * uBreathAmp;
+
+      if (aKind > 2.5 && aKind < 3.5) {
+        float f = aFlex;
+        p.x += sin(t * 0.43 + aPhase + f * 1.35) * 0.030 * f * f * uBreathAmp;
+        p.z += cos(t * 0.37 + aPhase * 0.8 + f * 1.05) * 0.021 * f * f * uBreathAmp;
+        p.y += sin(t * 0.58 + aPhase * 0.7 + f * 0.9) * 0.009 * f * uBreathAmp;
+      }
+
+      if (isFlower || aKind > 11.5) {
+        float flowerBreath = sin(t * 0.38 + aPhase * 0.73) * 0.018 * aFlex * uBreathAmp;
+        float b = 1.0 + 0.012 * sin(t * 0.31 + aPhase) * aFlex * uBreathAmp;
+        p = aOrigin + (p - aOrigin) * b;
+        if (isFlower) {
+          p.x += flowerBreath * 0.72;
+          p.y += flowerBreath * 0.28;
+          p.z += cos(t * 0.34 + aPhase * 0.61) * 0.013 * aFlex * uBreathAmp;
+        }
+      }
+
+      if (isDust) {
+        float d = t * 0.10 + aPhase * 6.2831 + aSeed * 4.0;
+        p.x += sin(d) * (0.08 + 0.20 * aSeed) * uBreathAmp;
+        p.y += sin(d * 0.73 + 1.4) * 0.055 * uBreathAmp;
+        p.z += cos(d * 0.61 + 0.3) * (0.07 + 0.16 * aSeed) * uBreathAmp;
+      }
+
+      if (uDissolve > 0.001) {
+        vec3 outward = normalize(
+          p - vec3(0.0, mix(uPlantMinY, uPlantMaxY, 0.55), 0.0) + vec3(0.001)
+        );
+        p += (outward * (0.55 + 0.35 * fract(aSeed * 7.0)) + vec3(0.0, 0.30, 0.0))
+          * uDissolve * 1.15;
+        visibility *= (1.0 - smoothstep(0.10, 1.0, uDissolve));
+      }
+
+      if (aSeed > uActiveFraction) visibility = 0.0;
+
+      vec4 mv = modelViewMatrix * vec4(p, 1.0);
+      vec4 clip = projectionMatrix * mv;
+      // A point size of zero is not reliable on every WebGL driver. Move
+      // fully hidden particles outside the clip volume so the depth prepass
+      // cannot write invisible occluders.
+      if (visibility < 0.002) clip = vec4(2.0, 2.0, 2.0, 1.0);
+      gl_Position = clip;
+
+      float pointSize = clamp(
+        aSize * uPointScale * uSizeScale / max(0.6, -mv.z),
+        1.0, 28.0
+      );
+      gl_PointSize = pointSize * step(0.002, visibility);
+
+      vColor = aColor * (1.0 + growthPulse * 0.18);
+      // The eye itself is drawn by the legacy white-line layer. When it opens,
+      // let the coloured flower centre recede slightly behind those lines.
+      float eyeDim = 1.0;
+      if (aKind > 6.5 && aKind < 8.5) {
+        float nearEye = 1.0 - smoothstep(0.15, 0.55, distance(aOrigin, uEyeHost));
+        eyeDim -= uEyeOpen * 0.42 * nearEye;
+      }
+      vAlpha = clamp(aAlpha * uAlphaScale * visibility * uBrightness * eyeDim, 0.0, 1.0);
+      vSeed = aSeed;
+      vKind = aKind;
+      vViewDepth = -mv.z;
+    }
+  `;
+
+  const ORCHID_GAZE_COLOR_FRAGMENT = /* glsl */ `
+    uniform float uTime;
+    uniform float uFocusDepth;
+    uniform float uFogDensity;
+    varying vec3 vColor;
+    varying float vAlpha;
+    varying float vSeed;
+    varying float vKind;
+    varying float vViewDepth;
+
+    void main() {
+      vec2 q = gl_PointCoord - 0.5;
+      float r2 = dot(q, q);
+      if (r2 > 0.25) discard;
+
+      float falloff = exp(-4.8 * r2);
+      float core = exp(-22.0 * r2);
+      float shimmer = 0.86 + 0.14 * sin(uTime * 0.9 + vSeed * 37.0);
+      if (vKind > 7.5 && vKind < 8.5) {
+        shimmer *= 0.90 + 0.10 * sin(uTime * 0.55 + vSeed * 23.0 + 1.3);
+      }
+
+      float depthFade = exp(-max(vViewDepth - uFocusDepth, 0.0) * uFogDensity);
+      float nearBoost = 1.0 + 0.05 * clamp((uFocusDepth - vViewDepth) * 0.65, 0.0, 1.0);
+      float flowerReadability = (vKind > 3.5 && vKind < 8.5) ? 1.18 : 1.0;
+      float pointAlpha = clamp(vAlpha * (falloff * 0.78 + core * 0.22) * shimmer * depthFade * nearBoost * flowerReadability, 0.0, 0.92);
+      gl_FragColor = vec4(vColor, pointAlpha);
+    }
+  `;
+
+  const ORCHID_GAZE_DEPTH_FRAGMENT = /* glsl */ `
+    varying float vSeed;
+    varying float vKind;
+
+    void main() {
+      if (vKind > 9.5 && vKind < 10.5) discard;
+      // Petal / lip / column particles take a fuller share of the occlusion
+      // prepass, so a nearer flower keeps a legible silhouette over the
+      // flowers behind it instead of merging into one additive cloud.
+      float flowerOccluder = step(3.5, vKind) * step(vKind, 8.5);
+      if (vSeed < mix(0.45, 0.39, flowerOccluder)) discard;
+      vec2 q = gl_PointCoord - 0.5;
+      if (dot(q, q) > mix(0.1089, 0.1296, flowerOccluder)) discard;
+      gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    }
+  `;
+
+  class OrchidGarden {
+    constructor() {
+      const data = buildDigitalOrchid(THREE, { quality: 1 });
+      this.data = data;
+      this.sourceCount = data.count;
+
+      const flowers = data.plant && data.plant.flowerCenters ? data.plant.flowerCenters : [];
+      const host =
+        flowers.find((f) => f.id === 'apex-0') ||
+        flowers.reduce((best, f) => (!best || f.scale > best.scale ? f : best), null);
+
+      const minY = data.plantBounds.min[1];
+      const maxY = data.plantBounds.max[1];
+      const scale = (TARGET_TOP - TARGET_BOTTOM) / Math.max(0.001, maxY - minY);
+      const yOffset = TARGET_BOTTOM - minY * scale;
+      this.scale = scale;
+      this.yOffset = yOffset;
+
+      // Transform the plant into the legacy scene frame. Particle sizes scale
+      // with the geometry so the renderer's point-size formula keeps the same
+      // grain-to-plant ratio as the standalone page.
+      const pos = data.position;
+      const origin = data.origin;
+      const size = data.size;
+      for (let i = 0; i < data.count; i++) {
+        const i3 = i * 3;
+        pos[i3] *= scale;
+        pos[i3 + 1] = pos[i3 + 1] * scale + yOffset;
+        pos[i3 + 2] *= scale;
+        origin[i3] *= scale;
+        origin[i3 + 1] = origin[i3 + 1] * scale + yOffset;
+        origin[i3 + 2] *= scale;
+        size[i] *= scale;
+      }
+
+      let plantMinY = Infinity;
+      let plantMaxY = -Infinity;
+      for (let i = 0; i < data.count; i++) {
+        if (data.kind[i] === 10) continue;
+        const y = pos[i * 3 + 1];
+        if (y < plantMinY) plantMinY = y;
+        if (y > plantMaxY) plantMaxY = y;
+      }
+      this.plantMinY = Number.isFinite(plantMinY) ? plantMinY : TARGET_BOTTOM;
+      this.plantMaxY = Number.isFinite(plantMaxY) ? plantMaxY : TARGET_TOP;
+
+      if (host) {
+        this.eyeCenter = new THREE.Vector3(
+          host.position[0] * scale,
+          host.position[1] * scale + yOffset,
+          host.position[2] * scale
+        );
+        this.eyeScale = (0.56 * host.scale * scale) / OLD_MAIN_FLOWER_RADIUS;
+      } else {
+        this.eyeCenter = new THREE.Vector3(0, 2.38, 0);
+        this.eyeScale = 1;
+      }
+
+      this.geometry = new THREE.BufferGeometry();
+      this.geometry.setAttribute('position', new THREE.BufferAttribute(data.position, 3));
+      this.geometry.setAttribute('aColor', new THREE.BufferAttribute(data.color, 3));
+      this.geometry.setAttribute('aSize', new THREE.BufferAttribute(data.size, 1));
+      this.geometry.setAttribute('aAlpha', new THREE.BufferAttribute(data.alpha, 1));
+      this.geometry.setAttribute('aPhase', new THREE.BufferAttribute(data.phase, 1));
+      this.geometry.setAttribute('aFlex', new THREE.BufferAttribute(data.flex, 1));
+      this.geometry.setAttribute('aOrigin', new THREE.BufferAttribute(data.origin, 3));
+      this.geometry.setAttribute('aKind', new THREE.BufferAttribute(data.kind, 1));
+      this.geometry.setAttribute('aSeed', new THREE.BufferAttribute(data.seed, 1));
+
+      this.uniforms = {
+        uTime: { value: 0 },
+        uPointScale: { value: 1 },
+        uSizeScale: { value: 1 },
+        uAlphaScale: { value: 0.72 },
+        uFocusDepth: { value: FOCUS_DEPTH },
+        uFogDensity: { value: 0.35 },
+        uGrow: { value: 0 },
+        uBloom: { value: 0 },
+        uDissolve: { value: 0 },
+        uActiveFraction: { value: 1 },
+        uBrightness: { value: 1 },
+        uPlantMinY: { value: this.plantMinY },
+        uPlantMaxY: { value: this.plantMaxY },
+        uBreathAmp: { value: 1 },
+        uHandPos: { value: new THREE.Vector2(0.5, 0.5) },
+        uHandInfluence: { value: 0 },
+        uEyeOpen: { value: 0 },
+        uEyeHost: { value: this.eyeCenter.clone() },
+      };
+
+      const colorMaterial = new THREE.ShaderMaterial({
+        uniforms: this.uniforms,
+        vertexShader: ORCHID_GAZE_VERTEX,
+        fragmentShader: ORCHID_GAZE_COLOR_FRAGMENT,
+        transparent: true,
+        depthTest: true,
+        depthWrite: false,
+        // Normal blending preserves individual point-cloud grains instead of
+        // accumulating overlapping petals into a washed-out luminous haze.
+        blending: THREE.NormalBlending,
+      });
+      const depthMaterial = new THREE.ShaderMaterial({
+        uniforms: this.uniforms,
+        vertexShader: ORCHID_GAZE_VERTEX,
+        fragmentShader: ORCHID_GAZE_DEPTH_FRAGMENT,
+        transparent: false,
+        depthTest: true,
+        depthWrite: true,
+        colorWrite: false,
+        blending: THREE.NoBlending,
+      });
+
+      // Keep both materials on the same uniform object. This mirrors the
+      // standalone page and guarantees that growth / exposure stay in sync
+      // between the depth prepass and the colour pass.
+      colorMaterial.uniforms = this.uniforms;
+      depthMaterial.uniforms = this.uniforms;
+      this.colorMaterial = colorMaterial;
+      this.depthMaterial = depthMaterial;
+
+      this.depthPoints = new THREE.Points(this.geometry, depthMaterial);
+      this.depthPoints.frustumCulled = false;
+      this.depthPoints.renderOrder = 0;
+      this.depthPoints.name = 'orchidGazeDepth';
+
+      this.colorPoints = new THREE.Points(this.geometry, colorMaterial);
+      this.colorPoints.frustumCulled = false;
+      this.colorPoints.renderOrder = 1;
+      this.colorPoints.name = 'orchidGazeColor';
+
+      this.smoothHandX = 0.5;
+      this.smoothHandY = 0.5;
+      this.smoothHandInf = 0;
+    }
+
+    setViewport(heightDevicePixels, fovDegrees) {
+      const pointScale = heightDevicePixels / (2 * Math.tan((fovDegrees * Math.PI) / 360));
+      this.uniforms.uPointScale.value = pointScale;
+    }
+
+    getGrowthTipY(growProgress) {
+      // Matches the main axis in the vertex shader: a quick push to full
+      // height, then the tip holds while branches and leaves fill out.
+      const raw = clamp((growProgress - 0.065) / 0.58, 0, 1);
+      const tip = 1 - Math.pow(1 - raw, 2.7);
+      return lerp(this.plantMinY, this.plantMaxY, tip);
+    }
+
+    update(time, machine, hand, blink, params, focusDepth) {
+      const u = this.uniforms;
+      const speed = params.breathSpeed ?? 1;
+      u.uTime.value = time * speed;
+      u.uSizeScale.value = params.size ?? 1;
+      u.uBrightness.value = params.brightness ?? 1;
+      u.uBreathAmp.value = params.breathAmp ?? 1;
+      u.uGrow.value = machine.growProgress;
+      u.uBloom.value = machine.bloomProgress;
+      u.uDissolve.value = machine.dissolveProgress;
+      u.uActiveFraction.value = clamp(params.count / this.sourceCount, 0.0001, 1);
+      u.uEyeOpen.value = machine.eyeOpenProgress;
+      u.uFocusDepth.value = Number.isFinite(focusDepth) ? focusDepth : FOCUS_DEPTH;
+      u.uFogDensity.value = 0.35;
+
+      this.smoothHandX = lerp(this.smoothHandX, hand.x, 0.34);
+      this.smoothHandY = lerp(this.smoothHandY, hand.y, 0.34);
+      const wantInf = hand.present ? (params.handForce ?? 1.0) : 0.0;
+      this.smoothHandInf = lerp(this.smoothHandInf, wantInf, 0.12);
+      u.uHandPos.value.set(this.smoothHandX, this.smoothHandY);
+      u.uHandInfluence.value = this.smoothHandInf;
+    }
+  }
+
+  /**
+   * The legacy particle field is kept for its seed, unfolding bud crown, eye
+   * and their original shader life cycle. Hide its old vines/branches/flowers
+   * and move the legacy eye from the old main flower to the new apex flower.
+   */
+  function adaptLegacyGarden(legacy, orchid) {
+    const geometry = legacy.geometry;
+    if (!geometry || !geometry.attributes) return;
+
+    const position = geometry.attributes.position;
+    const size = geometry.attributes.aSize;
+    const category = geometry.attributes.aCategory;
+    if (!position || !size || !category) return;
+
+    const oldCenter = legacy.eyeCenter.clone();
+    const newCenter = orchid.eyeCenter;
+    const eyeScale = orchid.eyeScale;
+
+    const p = position.array;
+    const s = size.array;
+    const c = category.array;
+    for (let i = 0; i < c.length; i++) {
+      if (c[i] > 9.5 && c[i] < 10.5) {
+        const i3 = i * 3;
+        p[i3] = newCenter.x + (p[i3] - oldCenter.x) * eyeScale;
+        p[i3 + 1] = newCenter.y + (p[i3 + 1] - oldCenter.y) * eyeScale;
+        p[i3 + 2] = newCenter.z + (p[i3 + 2] - oldCenter.z) * eyeScale;
+        s[i] *= eyeScale;
+      }
+    }
+    position.needsUpdate = true;
+    size.needsUpdate = true;
+
+    legacy.eyeCenter.copy(newCenter);
+    if (legacy.uniforms && legacy.uniforms.uEyeCenter) {
+      legacy.uniforms.uEyeCenter.value.copy(newCenter);
+    }
+    if (legacy.uniforms && legacy.uniforms.uEyeScale) {
+      legacy.uniforms.uEyeScale.value = eyeScale;
+    }
+
+    // The legacy eye must read as part of the new flower even though the
+    // orchid is drawn as a separate additive/depth-tested particle field.
+    legacy.material.depthTest = false;
+    legacy.points.renderOrder = 2;
+  }
+
+  /**
+   * The eye lives in the legacy eye layer, but its attached apex flower is
+   * part of OrchidGarden. Re-apply the flower's gentle wind and hand lean to
+   * the legacy eye so the two layers do not separate when the user moves.
+   */
+  function syncLegacyEye(legacy, orchid, time, params) {
+    const u = legacy.uniforms && legacy.uniforms.uEyeOffset;
+    if (!u) return;
+    const c = orchid.eyeCenter;
+    const hf = clamp(
+      (c.y - orchid.plantMinY) / Math.max(0.001, orchid.plantMaxY - orchid.plantMinY),
+      0, 1
+    );
+    const t = time * (params.breathSpeed ?? 1);
+    const amp = params.breathAmp ?? 1;
+    const handX = (orchid.smoothHandX - 0.5) * 0.26 * orchid.smoothHandInf * hf * hf;
+    const handY = (0.5 - orchid.smoothHandY) * 0.10 * orchid.smoothHandInf * hf;
+    const windX = (
+      Math.sin(t * 0.22 + c.y * 0.42) * 0.013 +
+      Math.sin(t * 0.11 + c.y * 0.18 + 1.7) * 0.004
+    ) * hf * hf * amp;
+    const windZ = Math.cos(t * 0.18 + c.y * 0.34 + 0.6) * 0.007 * hf * amp;
+    u.value.set(handX + windX, handY, windZ);
+  }
+
+  return { OrchidGarden, adaptLegacyGarden, syncLegacyEye };
+}
+
+
+  const { OrchidGarden, adaptLegacyGarden, syncLegacyEye } = installOrchidGarden({
+    THREE,
+    buildDigitalOrchid,
+    clamp,
+    lerp,
+  });
+
+    const STATES = {
+      READY: 'READY', WAIT_PALM: 'WAIT_PALM', SEED: 'SEED', SEED_READY: 'SEED_READY',
+      GERMINATE: 'GERMINATE', GROW: 'GROW', BLOOM: 'BLOOM', OBSERVE: 'OBSERVE', EYE_OPEN: 'EYE_OPEN',
+      EYE_VIEW: 'EYE_VIEW', DISSOLVE: 'DISSOLVE', RESULT: 'RESULT',
+    };
+
+    class GazeFarmMachine {
+      constructor() { this.reset(false); }
+      reset(requireHandLeave = false) {
+        this.state = STATES.READY; this.stateTime = 0; this.waitPalmTime = 0;
+        this.colorProgress = 0; this.seedProgress = 0; this.germinateProgress = 0;
+        this.growProgress = 0; this.bloomProgress = 0; this.eyeOpenProgress = 0;
+        this.dissolveProgress = 0; this.focusElapsed = 0; this.focusActive = false;
+        this.sawFistInSeedReady = false; this.requireHandLeave = requireHandLeave;
+        this.prompt = '请把手伸进画面'; this.focusBar = { visible: false, value: 0, label: '' };
+      }
+      forceState(stateName, p = 0.5) {
+        if (!STATES[stateName]) return;
+        this.reset(false); this.state = stateName; const prog = clamp(p, 0, 1);
+        this.colorProgress = stateName === STATES.READY ? 0 : 1;
+        if (stateName === STATES.SEED) this.seedProgress = prog;
+        if ([STATES.SEED_READY, STATES.GERMINATE, STATES.GROW, STATES.BLOOM, STATES.OBSERVE, STATES.EYE_OPEN, STATES.EYE_VIEW, STATES.DISSOLVE].includes(stateName)) this.seedProgress = 1;
+        if (stateName === STATES.GERMINATE) this.germinateProgress = prog;
+        if ([STATES.GROW, STATES.BLOOM, STATES.OBSERVE, STATES.EYE_OPEN, STATES.EYE_VIEW, STATES.DISSOLVE].includes(stateName)) this.germinateProgress = 1;
+        if (stateName === STATES.GROW) this.growProgress = prog;
+        if ([STATES.BLOOM, STATES.OBSERVE, STATES.EYE_OPEN, STATES.EYE_VIEW, STATES.DISSOLVE].includes(stateName)) this.growProgress = 1;
+        if (stateName === STATES.BLOOM) this.bloomProgress = prog;
+        if ([STATES.OBSERVE, STATES.EYE_OPEN, STATES.EYE_VIEW, STATES.DISSOLVE].includes(stateName)) this.bloomProgress = 1;
+        if (stateName === STATES.EYE_OPEN) this.eyeOpenProgress = prog;
+        if ([STATES.EYE_VIEW, STATES.DISSOLVE].includes(stateName)) this.eyeOpenProgress = 1;
+        if (stateName === STATES.DISSOLVE) this.dissolveProgress = prog;
+        this.stateTime = prog * 5;
+      }
+      update(dt, hand) {
+        this.stateTime += dt;
+        if (this.requireHandLeave) {
+          if (!hand.present) this.requireHandLeave = false;
+          this.prompt = '请把手伸进画面'; this.focusBar = { visible: false, value: 0, label: '' };
+          return;
+        }
+        if (this.focusActive && this.state !== STATES.DISSOLVE && this.state !== STATES.RESULT) this.focusElapsed += dt;
+        switch (this.state) {
+          case STATES.READY:
+            this.colorProgress = Math.max(0, this.colorProgress - dt * 0.45);
+            this.seedProgress = Math.max(0, this.seedProgress - dt * 0.4);
+            this.prompt = '请把手伸进画面'; this.focusBar = { visible: false, value: 0, label: '' };
+            if (hand.present) { this.focusActive = true; this.waitPalmTime = 0; this.state = hand.isFist ? STATES.SEED : STATES.WAIT_PALM; this.stateTime = 0; }
+            break;
+          case STATES.WAIT_PALM:
+            this.focusBar = { visible: false, value: 0, label: '' };
+            if (!hand.present) { this.state = STATES.READY; this.stateTime = 0; this.prompt = '请把手伸进画面'; break; }
+            if (hand.isFist) { this.state = STATES.SEED; this.stateTime = 0; break; }
+            this.waitPalmTime += dt;
+            if (this.waitPalmTime >= CONFIG.timing.colorDelay) this.colorProgress = clamp(this.colorProgress + dt / CONFIG.timing.colorFadeIn);
+            this.prompt = '请握拳';
+            break;
+          case STATES.SEED:
+            if (hand.present && hand.isFist) {
+              this.seedProgress = clamp(this.seedProgress + dt / CONFIG.timing.seedGather);
+              this.colorProgress = clamp(this.colorProgress + dt / CONFIG.timing.colorFadeIn);
+              this.prompt = '请保持握拳';
+              if (this.seedProgress >= 1) { this.state = STATES.SEED_READY; this.stateTime = 0; this.sawFistInSeedReady = true; }
+            } else {
+              this.seedProgress = Math.max(0, this.seedProgress - dt * CONFIG.timing.seedDecayRate);
+              this.colorProgress = Math.max(0, this.colorProgress - dt * 0.22);
+              this.prompt = hand.present ? '请握拳' : '请把手伸进画面';
+              if (!hand.present && this.seedProgress <= 0.001) { this.state = STATES.READY; this.stateTime = 0; }
+            }
+            this.focusBar = { visible: true, value: this.seedProgress, label: '聚拢' };
+            break;
+          case STATES.SEED_READY:
+            this.colorProgress = 1; this.seedProgress = 1;
+            if (hand.present && hand.isFist) this.sawFistInSeedReady = true;
+            if (this.sawFistInSeedReady && hand.present && hand.isOpen) { this.state = STATES.GERMINATE; this.stateTime = 0; this.sawFistInSeedReady = false; }
+            this.prompt = !hand.present ? '请把手伸进画面' : (this.sawFistInSeedReady ? '请张开手掌' : '请先握拳，再张开手掌');
+            this.focusBar = { visible: true, value: 1, label: '种子' };
+            break;
+          case STATES.GERMINATE:
+            this.colorProgress = 1; this.seedProgress = 1;
+            if (hand.present && hand.isOpen) {
+              this.germinateProgress = clamp(this.germinateProgress + dt / CONFIG.timing.germinate);
+              this.prompt = '请保持张开';
+              if (this.germinateProgress >= 1) { this.state = STATES.GROW; this.stateTime = 0; }
+            } else {
+              this.germinateProgress = Math.max(0, this.germinateProgress - dt * CONFIG.timing.germDecayRate);
+              this.prompt = hand.present ? '请张开手掌' : '请把手伸进画面';
+            }
+            this.focusBar = { visible: true, value: this.germinateProgress, label: '萌发' };
+            break;
+          case STATES.GROW:
+            this.growProgress = clamp(this.growProgress + dt / CONFIG.timing.grow);
+            this.prompt = '请稍等'; this.focusBar = { visible: true, value: this.growProgress, label: '生长' };
+            if (this.growProgress >= 1) { this.state = STATES.BLOOM; this.stateTime = 0; }
+            break;
+          case STATES.BLOOM:
+            this.bloomProgress = clamp(this.bloomProgress + dt / CONFIG.timing.bloom);
+            this.prompt = '请稍等'; this.focusBar = { visible: true, value: this.bloomProgress, label: '开花' };
+            if (this.bloomProgress >= 1) { this.state = STATES.OBSERVE; this.stateTime = 0; }
+            break;
+          case STATES.OBSERVE:
+            this.prompt = '移动手掌环绕看花 · 握拳进入对视';
+            this.focusBar = { visible: false, value: 0, label: '' };
+            if (this.stateTime >= CONFIG.timing.observe && hand.present && hand.isFist) {
+              this.state = STATES.EYE_OPEN; this.stateTime = 0;
+            }
+            break;
+          case STATES.EYE_OPEN:
+            this.eyeOpenProgress = clamp(this.eyeOpenProgress + dt / CONFIG.timing.eyeOpen);
+            this.prompt = '请自然眨眼'; this.focusBar = { visible: true, value: this.eyeOpenProgress, label: '睁眼' };
+            if (this.eyeOpenProgress >= 1) { this.state = STATES.EYE_VIEW; this.stateTime = 0; }
+            break;
+          case STATES.EYE_VIEW:
+            this.prompt = '请自然眨眼'; this.focusBar = { visible: true, value: clamp(this.stateTime / CONFIG.timing.eyeView), label: '对视' };
+            if (this.stateTime >= CONFIG.timing.eyeView) { this.state = STATES.DISSOLVE; this.stateTime = 0; this.focusActive = false; }
+            break;
+          case STATES.DISSOLVE:
+            this.dissolveProgress = clamp(this.dissolveProgress + dt / CONFIG.timing.dissolve);
+            this.prompt = ''; this.focusBar = { visible: false, value: 0, label: '' };
+            if (this.dissolveProgress >= 1) { this.state = STATES.RESULT; this.stateTime = 0; }
+            break;
+          case STATES.RESULT:
+            this.prompt = ''; this.focusBar = { visible: false, value: 0, label: '' };
+            if (this.stateTime >= CONFIG.timing.result) this.reset(true);
+            break;
+        }
+      }
+    }
+
+    class PointerInput {
+      constructor(canvas) {
+        this.canvas = canvas; this.present = false; this.x = 0.5; this.y = 0.5;
+        this.openHeld = false; this.fistHeld = false; this.shiftHeld = false; this.enabled = false;
+        window.addEventListener('pointermove', (e) => {
+          if (!this.enabled) return;
+          const r = this.canvas.getBoundingClientRect();
+          this.x = clamp((e.clientX - r.left) / r.width); this.y = clamp((e.clientY - r.top) / r.height); this.present = true;
+        });
+        document.addEventListener('pointerleave', () => { if (!this.enabled) return; this.present = false; this.openHeld = false; this.fistHeld = false; });
+        window.addEventListener('pointerdown', (e) => { if (!this.enabled) return; this.present = true; if (e.button === 0) this.fistHeld = true; if (e.button === 2) this.openHeld = true; });
+        window.addEventListener('pointerup', (e) => { if (!this.enabled) return; if (e.button === 0) this.fistHeld = false; if (e.button === 2) this.openHeld = false; });
+        window.addEventListener('contextmenu', (e) => { if (this.enabled) e.preventDefault(); });
+        window.addEventListener('keydown', (e) => { if (e.key === 'Shift') this.shiftHeld = true; });
+        window.addEventListener('keyup', (e) => { if (e.key === 'Shift') this.shiftHeld = false; });
+      }
+      enable() { this.enabled = true; }
+      disable() { this.enabled = false; this.present = false; this.openHeld = false; this.fistHeld = false; }
+      getState() {
+        const isOpen = this.openHeld || this.shiftHeld; const isFist = this.fistHeld && !isOpen;
+        return { present: this.present, x: this.x, y: this.y, openness: isFist ? 0.08 : isOpen ? 0.92 : 0.5, isOpen, isFist, source: 'pointer' };
+      }
+    }
+
+    let visionModulePromise = null;
+    function loadVisionModule() {
+      if (visionModulePromise) return visionModulePromise;
+      visionModulePromise = (async () => {
+        let lastErr;
+        for (const url of CONFIG.mediapipe.visionBundles) {
+          try { return await import(/* @vite-ignore */ url); } catch (err) { lastErr = err; }
+        }
+        throw lastErr || new Error('无法加载 @mediapipe/tasks-vision 模块');
+      })();
+      return visionModulePromise;
+    }
+    async function resolveVisionFileset(FilesetResolver) {
+      let lastErr;
+      for (const dir of CONFIG.mediapipe.wasmDirs) {
+        try { return await FilesetResolver.forVisionTasks(dir); } catch (err) { lastErr = err; }
+      }
+      throw lastErr || new Error('无法加载 MediaPipe WASM');
+    }
+
+    class HandInput {
+      constructor(videoEl, skelCanvas) {
+        this.video = videoEl; this.skelCanvas = skelCanvas;
+        this.skelCtx = skelCanvas ? skelCanvas.getContext('2d') : null;
+        this.landmarker = null; this.ready = false; this.lastDetectMs = 0;
+        this.smoothedOpenness = 0.5; this.smoothedX = 0.5; this.smoothedY = 0.5;
+        this.isOpen = false; this.isFist = false; this.present = false; this.showSkel = true;
+      }
+      async init() {
+        const { HandLandmarker, FilesetResolver } = await loadVisionModule();
+        const vision = await resolveVisionFileset(FilesetResolver);
+        let lastErr;
+        for (const modelPath of CONFIG.mediapipe.handModels) {
+          for (const delegate of ['GPU', 'CPU']) {
+            try {
+              this.landmarker = await HandLandmarker.createFromOptions(vision, {
+                baseOptions: { modelAssetPath: modelPath, delegate },
+                runningMode: 'VIDEO', numHands: 2,
+                minHandDetectionConfidence: 0.42, minHandPresenceConfidence: 0.42, minTrackingConfidence: 0.42,
+              });
+              this.ready = true; return;
+            } catch (err) { lastErr = err; }
+          }
+        }
+        throw lastErr || new Error('HandLandmarker 初始化失败');
+      }
+      update(nowMs) {
+        if (!this.ready || !this.landmarker || !this.video || this.video.readyState < 2 || nowMs - this.lastDetectMs < 40) return this.getState();
+        this.lastDetectMs = nowMs;
+        const hands = this.landmarker.detectForVideo(this.video, Math.round(nowMs))?.landmarks || [];
+        if (this.showSkel && this.skelCtx) this.skelCtx.clearRect(0, 0, this.skelCanvas.width, this.skelCanvas.height);
+        if (!hands.length) { if (this.skelCtx) this.skelCtx.clearRect(0, 0, this.skelCanvas.width, this.skelCanvas.height); this.present = false; this.isOpen = false; this.isFist = false; return this.getState(); }
+        let best = hands[0], bestArea = -1;
+        for (const h of hands) {
+          let minX = 1, maxX = 0, minY = 1, maxY = 0;
+          for (const p of h) { if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x; if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y; }
+          const area = (maxX - minX) * (maxY - minY);
+          if (area > bestArea) { bestArea = area; best = h; }
+        }
+        if (this.showSkel && this.skelCtx) {
+          const ctx = this.skelCtx;
+          const W = this.skelCanvas.width;
+          const H = this.skelCanvas.height;
+          const pts = best.map((p) => ({ x: (1 - p.x) * W, y: p.y * H }));
+          const palmCx = (pts[0].x + pts[5].x + pts[9].x + pts[17].x) * 0.25;
+          const palmCy = (pts[0].y + pts[5].y + pts[9].y + pts[17].y) * 0.25;
+
+          const bones = [
+            [0,1],[1,2],[2,3],[3,4],
+            [0,5],[5,6],[6,7],[7,8],
+            [5,9],[9,10],[10,11],[11,12],
+            [9,13],[13,14],[14,15],[15,16],
+            [13,17],[17,18],[18,19],[19,20],[0,17]
+          ];
+
+          ctx.save();
+          const isOpenNow = this.isOpen;
+          const isFistNow = this.isFist;
+          const auraColor = isFistNow ? 'rgba(201, 184, 255, 0.22)' : isOpenNow ? 'rgba(70, 214, 164, 0.24)' : 'rgba(255, 244, 220, 0.14)';
+          const lineColor = isFistNow ? 'rgba(201, 184, 255, 0.72)' : isOpenNow ? 'rgba(70, 214, 164, 0.78)' : 'rgba(250, 245, 235, 0.45)';
+          const jointColor = isFistNow ? '#C9B8FF' : isOpenNow ? '#9BE7C8' : '#FFF4DC';
+
+          const grad = ctx.createRadialGradient(palmCx, palmCy, 6, palmCx, palmCy, 95);
+          grad.addColorStop(0, auraColor);
+          grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(palmCx, palmCy, 95, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.strokeStyle = lineColor;
+          ctx.lineWidth = 2.0;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          for (const [a, b] of bones) {
+            ctx.moveTo(pts[a].x, pts[a].y);
+            ctx.lineTo(pts[b].x, pts[b].y);
+          }
+          ctx.stroke();
+
+          const tips = new Set([4, 8, 12, 16, 20]);
+          for (let i = 0; i < pts.length; i++) {
+            const p = pts[i];
+            const rad = tips.has(i) ? 4.5 : 2.8;
+            ctx.fillStyle = jointColor;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+        const palmX = 1.0 - (best[0].x + best[5].x + best[9].x + best[17].x) * 0.25;
+        const palmY = (best[0].y + best[5].y + best[9].y + best[17].y) * 0.25;
+        const wrist = best[0], dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+        const tipAvg = [4, 8, 12, 16, 20].reduce((s, i) => s + dist(wrist, best[i]), 0) / 5;
+        const mcpAvg = [5, 9, 13, 17].reduce((s, i) => s + dist(wrist, best[i]), 0) / 4;
+        const rawOpen = clamp(((mcpAvg > 1e-4 ? tipAvg / mcpAvg : 1.0) - 0.92) / (1.88 - 0.92), 0, 1);
+        this.smoothedOpenness = lerp(this.smoothedOpenness, rawOpen, CONFIG.hand.smoothing);
+        // Responsive adaptive smoothing: follow quick hand movement promptly while
+        // retaining a little damping for small landmark jitter.
+        const move = Math.hypot(palmX - this.smoothedX, palmY - this.smoothedY);
+        const trackK = lerp(0.30, 0.62, clamp(move / 0.16));
+        this.smoothedX = lerp(this.smoothedX, palmX, trackK);
+        this.smoothedY = lerp(this.smoothedY, palmY, trackK);
+        if (!this.isOpen && this.smoothedOpenness >= CONFIG.hand.openThreshold) this.isOpen = true;
+        else if (this.isOpen && this.smoothedOpenness <= CONFIG.hand.openRelease) this.isOpen = false;
+        if (!this.isFist && this.smoothedOpenness <= CONFIG.hand.fistThreshold) this.isFist = true;
+        else if (this.isFist && this.smoothedOpenness >= CONFIG.hand.fistRelease) this.isFist = false;
+        this.present = true; return this.getState();
+      }
+      getState() { return { present: this.present, x: this.smoothedX, y: this.smoothedY, openness: this.smoothedOpenness, isOpen: this.isOpen, isFist: this.isFist, source: 'camera' }; }
+    }
+
+    class FaceInput {
+      constructor(videoEl) { this.video = videoEl; this.landmarker = null; this.ready = false; this.lastDetectMs = 0; this.blink = 0; }
+      async init() {
+        const { FaceLandmarker, FilesetResolver } = await loadVisionModule();
+        const vision = await resolveVisionFileset(FilesetResolver);
+        for (const modelPath of CONFIG.mediapipe.faceModels) {
+          for (const delegate of ['CPU', 'GPU']) {
+            try {
+              this.landmarker = await FaceLandmarker.createFromOptions(vision, {
+                baseOptions: { modelAssetPath: modelPath, delegate },
+                runningMode: 'VIDEO', outputFaceBlendshapes: true, numFaces: 1,
+              });
+              this.ready = true; return;
+            } catch {}
+          }
+        }
+      }
+      update(nowMs) {
+        if (!this.ready || !this.landmarker || !this.video || this.video.readyState < 2 || nowMs - this.lastDetectMs < 80) return this.blink;
+        this.lastDetectMs = nowMs;
+        const shapes = this.landmarker.detectForVideo(this.video, Math.round(nowMs))?.faceBlendshapes?.[0]?.categories;
+        if (!shapes) { this.blink = lerp(this.blink, 0, 0.12); return this.blink; }
+        let left = 0, right = 0;
+        for (const c of shapes) { if (c.categoryName === 'eyeBlinkLeft') left = c.score; else if (c.categoryName === 'eyeBlinkRight') right = c.score; }
+        const avgBlink = (left + right) * 0.5;
+        const rawBlink = clamp((avgBlink - 0.05) * 2.25, 0, 1);
+        const blinkEase = rawBlink > this.blink ? 0.42 : 0.28;
+        this.blink = lerp(this.blink, rawBlink, blinkEase);
+        return this.blink;
+      }
+    }
+
+    // The mouse demo has no camera eyelid signal, so give the line-eye a
+    // natural blink: a quick, slightly asymmetric close, a short closed beat,
+    // a slower opening, and an irregular interval with an occasional double
+    // blink. It only runs while the eye is actually being viewed.
+    class AutoBlink {
+      constructor() {
+        this.active = false;
+        this.timing = false;
+        this.nextAt = 0;
+        this.startedAt = 0;
+        this.closeMs = 80;
+        this.holdMs = 55;
+        this.openMs = 165;
+      }
+      sample(nowMs, active) {
+        if (!active) { this.active = false; this.timing = false; return 0; }
+        if (!this.active) {
+          this.active = true; this.timing = false;
+          this.nextAt = nowMs + 1500 + Math.random() * 1500;
+          return 0;
+        }
+        if (!this.timing) {
+          if (nowMs < this.nextAt) return 0;
+          this.timing = true; this.startedAt = nowMs;
+          this.closeMs = 65 + Math.random() * 35;
+          this.holdMs = 40 + Math.random() * 45;
+          this.openMs = 135 + Math.random() * 80;
+        }
+        const t = nowMs - this.startedAt;
+        if (t < this.closeMs) {
+          const p = clamp(t / this.closeMs, 0, 1);
+          return p * p * (3 - 2 * p);
+        }
+        if (t < this.closeMs + this.holdMs) return 1;
+        const opening = t - this.closeMs - this.holdMs;
+        if (opening < this.openMs) {
+          const p = clamp(opening / this.openMs, 0, 1);
+          return (1 - p) * (1 - p);
+        }
+        this.timing = false;
+        this.nextAt = nowMs + (Math.random() < 0.18 ? 190 + Math.random() * 150 : 2400 + Math.random() * 3200);
+        return 0;
+      }
+    }
+
+    class FollowCamera {
+      constructor(width, height, eyeY) {
+        this.camera = new THREE.PerspectiveCamera(CONFIG.camera.fov, width / height, 0.1, 40);
+        this.currentY = CONFIG.camera.baseY;
+        this.currentDistance = CONFIG.camera.distance;
+        this.aspect = width / height;
+        this.eyeTargetY = (Number.isFinite(eyeY) ? eyeY : CONFIG.camera.bloomY) - CONFIG.camera.eyeYOffset;
+        this.yaw = 0;
+        this.pitch = 0;
+        this.lookX = 0;
+        this.lookY = this.currentY;
+        this.observeHandX = 0.5;
+        this.observeHandY = 0.5;
+        this.camera.position.set(0, this.currentY, CONFIG.camera.distance);
+        this.camera.lookAt(0, this.currentY, 0);
+      }
+      resize(width, height) {
+        this.aspect = width / height;
+        this.camera.aspect = this.aspect;
+        this.camera.updateProjectionMatrix();
+      }
+      update(dt, machine, growthTipY, hand) {
+        const cam = CONFIG.camera;
+        let targetY = cam.baseY;
+        let targetDistance = cam.distance;
+        let targetYaw = 0;
+        let targetPitch = 0;
+        let targetLookX = 0;
+        let targetLookY = targetY;
+        if (machine.state === STATES.GROW) {
+          // Follow the new shoot's timing: climb early with the pushing tip,
+          // but stop at the flower crown so the lower leaves never leave frame.
+          const shot = 1 - Math.pow(1 - clamp((machine.growProgress - 0.015) / 0.82), 2.4);
+          targetY = lerp(cam.baseY, cam.bloomY, shot);
+        } else if (machine.state === STATES.BLOOM) {
+          const k = easeInOutCubic(machine.bloomProgress);
+          targetY = cam.bloomY;
+          targetDistance = lerp(cam.distance, cam.bloomDistance, k);
+          // A slow arc during blooming already separates the flower heads.
+          targetYaw = cam.bloomOrbitYaw * k;
+          targetPitch = cam.bloomOrbitPitch * k;
+        } else if (machine.state === STATES.OBSERVE) {
+          // Once the flowers are fully grown, the hand steers a viewpoint
+          // around the whole bloom instead of adding more growth.
+          targetY = cam.bloomY;
+          targetDistance = cam.observeDistance;
+          if (hand && hand.present && Number.isFinite(hand.x) && Number.isFinite(hand.y)) {
+            this.observeHandX = hand.x;
+            this.observeHandY = hand.y;
+          }
+          const handX = this.observeHandX;
+          const handY = this.observeHandY;
+          targetYaw = cam.observeYaw + (handX - 0.5) * 2 * cam.orbitYawRange;
+          targetPitch = clamp(
+            cam.observePitch + (0.5 - handY) * 1.48,
+            cam.orbitPitchLow,
+            cam.orbitPitchHigh
+          );
+          // Add a restrained look-at pan so the hand can inspect the bloom's
+          // sides and upper/lower details, not only orbit around its centre.
+          targetLookX = (handX - 0.5) * cam.observePanX;
+          targetLookY = cam.bloomY + (0.5 - handY) * cam.observePanY;
+        } else if (machine.state === STATES.EYE_OPEN) {
+          const k = easeInOutCubic(machine.eyeOpenProgress);
+          targetY = lerp(cam.bloomY, this.eyeTargetY, k);
+          targetDistance = lerp(cam.bloomDistance, cam.eyeDistance, k);
+        } else if (machine.state === STATES.EYE_VIEW) {
+          targetY = this.eyeTargetY;
+          targetDistance = cam.eyeDistance;
+        } else if (machine.state === STATES.DISSOLVE) {
+          const k = easeInOutCubic(machine.dissolveProgress);
+          targetY = lerp(this.eyeTargetY, cam.bloomY, k);
+          targetDistance = lerp(cam.eyeDistance, cam.bloomDistance, k);
+        } else if (machine.state === STATES.RESULT) {
+          targetY = cam.bloomY;
+          targetDistance = cam.bloomDistance;
+        }
+
+        // Outside OBSERVE, keep the original centred camera composition.
+        if (machine.state !== STATES.OBSERVE) {
+          targetLookX = 0;
+          targetLookY = targetY;
+        }
+
+        // Wide screens can frame tightly; narrow / portrait screens need a
+        // little more distance so the orchid's side branches are not cut.
+        const tanHalf = Math.tan((cam.fov * Math.PI / 180) / 2);
+        targetDistance = Math.max(targetDistance, cam.fitHalfWidth / (tanHalf * Math.max(0.35, this.aspect)));
+
+        const k = 1 - Math.exp(-dt / cam.followLag);
+        this.currentY = lerp(this.currentY, targetY, k);
+        this.currentDistance = lerp(this.currentDistance, targetDistance, k);
+        const orbitK = 1 - Math.exp(-dt / (machine.state === STATES.OBSERVE ? cam.observeResponse : 0.12));
+        this.yaw = lerp(this.yaw, targetYaw, orbitK);
+        this.pitch = lerp(this.pitch, targetPitch, orbitK);
+        this.lookX = lerp(this.lookX, targetLookX, orbitK);
+        this.lookY = lerp(this.lookY, targetLookY, orbitK);
+        const cp = Math.cos(this.pitch);
+        this.camera.position.set(
+          this.lookX + Math.sin(this.yaw) * this.currentDistance * cp,
+          this.lookY + Math.sin(this.pitch) * this.currentDistance,
+          Math.cos(this.yaw) * this.currentDistance * cp
+        );
+        this.camera.lookAt(this.lookX, this.lookY, 0);
+      }
+    }
+
+    const VERTEX_SHADER = /* glsl */ `
+      attribute vec3 aScatterPos;
+      attribute vec3 aStartPos;
+      attribute vec3 aTargetColor;
+      attribute float aSize;
+      attribute float aSeed;
+      attribute float aAppear;
+      attribute float aCategory;
+      attribute float aGroup;
+
+      uniform float uTime;
+      uniform float uPixelRatio;
+      uniform float uSizeScale;
+      uniform float uBrightness;
+      uniform float uBreathAmp;
+      uniform float uBreathSpeed;
+      uniform float uColorProgress;
+      uniform float uSeedProgress;
+      uniform float uGermProgress;
+      uniform float uGrowProgress;
+      uniform float uBloomProgress;
+      uniform float uEyeOpen;
+      uniform float uBlink;
+      uniform float uDissolve;
+      uniform vec2 uHandPos;
+      uniform float uHandInfluence;
+      uniform float uMaxCount;
+      uniform vec3 uEyeCenter;
+      uniform vec3 uEyeOffset;
+      uniform float uEyeScale;
+      uniform float uRipple;
+
+      varying vec3 vColor;
+      varying float vAlpha;
+      varying float vCategory;
+      varying float vSeed;
+      varying float vGroup;
+
+      void main() {
+        vCategory = aCategory;
+        vSeed = aSeed;
+        vGroup = aGroup;
+
+        float activeMask = step(aSeed * 0.999, uMaxCount / ${CONFIG.maxParticles.toFixed(1)});
+        float t = uTime * uBreathSpeed;
+        float breath = sin(t * 1.05 + position.y * 1.35 + aSeed * 6.2831) * 0.024 * uBreathAmp;
+
+        float ang = t * 0.12 + aSeed * 6.2831;
+        vec3 cloudPos = aScatterPos;
+        float c = cos(ang * 0.25);
+        float s = sin(ang * 0.25);
+        cloudPos.xz = mat2(c, -s, s, c) * cloudPos.xz;
+        cloudPos.y += sin(t * 0.65 + aSeed * 12.0) * 0.10 * uBreathAmp;
+        vec2 handOffset = vec2(uHandPos.x - 0.5, 0.5 - uHandPos.y);
+        cloudPos.x += handOffset.x * 0.72 * uHandInfluence;
+        cloudPos.y += handOffset.y * 0.48 * uHandInfluence;
+
+        vec3 pos = position;
+        float alpha = 1.0;
+        float size = aSize;
+        vec3 col = aTargetColor;
+
+        // 0 = 种子主体/芯体/纤毛, 1 = 顶部紫粉芽冠, 11 = 外缘半透明生物薄膜, 12 = 呼吸脱离与回归微粒
+        if (aCategory < 1.5 || (aCategory > 10.5 && aCategory < 12.5)) {
+          float seedGatherBlend = smoothstep(0.0, 1.0, uSeedProgress);
+          if (aCategory > 11.5) {
+            // 少量粒子脱离表面、缓慢漂浮再回归主体
+            float driftCycle = 0.5 + 0.5 * sin(t * 0.52 + aSeed * 18.8495);
+            vec3 outDir = normalize(position + vec3(0.0001));
+            pos = mix(cloudPos, position + outDir * (driftCycle * 0.34) + vec3(sin(t * 0.7 + aSeed * 9.0) * 0.05, cos(t * 0.6 + aSeed * 7.0) * 0.06, 0.0), seedGatherBlend);
+            alpha *= mix(0.45, 0.85, driftCycle);
+          } else {
+            pos = mix(cloudPos, position, seedGatherBlend);
+          }
+
+          // 表面纤维与薄膜微流（分区域相位差，避免机械同步）
+          float flowScale = (aCategory > 10.5) ? 0.022 : 0.011;
+          pos += vec3(
+            sin(t * 0.72 + position.y * 3.4 + aSeed * 12.0),
+            cos(t * 0.64 + position.x * 2.9 + aSeed * 9.0),
+            sin(t * 0.78 + position.z * 3.1 + aSeed * 15.0)
+          ) * flowScale * uBreathAmp;
+
+          // 边缘轮廓光增强（生物薄膜与外缘质感）
+          vec3 viewDir = normalize(cameraPosition - pos);
+          vec3 approxNormal = normalize(position + vec3(0.0, 0.04, 0.0001));
+          float rim = pow(1.0 - abs(dot(viewDir, approxNormal)), 1.9);
+          if (aCategory > 10.5 && aCategory < 11.5) {
+            col = mix(col, vec3(0.84, 0.94, 0.86), rim * 0.45);
+            alpha *= (0.42 + rim * 0.65);
+          } else if (aCategory < 0.5) {
+            col += vec3(0.08, 0.14, 0.06) * rim * 0.5;
+          }
+
+          if (uGermProgress > 0.001) {
+            float openEase = smoothstep(0.0, 1.0, uGermProgress);
+            // 三个 aGroup 共用同一套果瓣转轴：果壳与它对应的顶端花瓣
+            // 一起翻开，一一对应，而不是让花冠单独旋转。
+            float lobeAngle = aGroup * 2.0943951 + 1.5707963;
+            vec2 lobeDir = vec2(cos(lobeAngle), sin(lobeAngle));
+            float hingeY = -0.46;
+            float heightNorm = clamp((position.y - hingeY) / 0.92, 0.0, 1.0);
+            float crackFront = smoothstep(0.0, 1.0, openEase * 1.35 - (1.0 - heightNorm) * 0.45);
+            float openAngle = crackFront * 1.08;
+
+            float radialDist = dot(position.xz, lobeDir);
+            float dy = position.y - hingeY;
+            float ca = cos(openAngle);
+            float sa = sin(openAngle);
+            float newRadial = radialDist * ca + dy * sa;
+            float newDy = -radialDist * sa + dy * ca;
+
+            vec2 tangent = position.xz - lobeDir * radialDist;
+            pos.xz = tangent + lobeDir * newRadial;
+            pos.y = hingeY + newDy;
+
+            if (aCategory < 0.5 || aCategory > 10.5) {
+              col = mix(col, vec3(1.0, 0.96, 0.84), crackFront * 0.30 * heightNorm);
+              alpha *= mix(1.0, 0.32, openEase * 0.64);
+            } else {
+              col = mix(col, vec3(1.0, 0.96, 0.88), openEase * 0.35);
+              alpha *= mix(1.0, 0.42, openEase * 0.60);
+            }
+          }
+          alpha *= (1.0 - smoothstep(0.12, 0.62, uGrowProgress));
+          pos += normalize(position + vec3(0.001)) * breath * 0.35;
+        } else if (aCategory < 6.5) {
+          float sproutPeek = smoothstep(0.45, 1.0, uGermProgress) * 0.14;
+          float effectiveGrow = max(sproutPeek, uGrowProgress);
+          float localGrow = smoothstep(aAppear - 0.08, aAppear + 0.025, effectiveGrow);
+          vec3 start = mix(cloudPos, aStartPos, uSeedProgress);
+          pos = mix(start, position, localGrow);
+          pos.x += sin(t * 0.85 + position.y * 1.15) * 0.018 * uBreathAmp * localGrow;
+          alpha *= mix(0.0, 1.0, localGrow) * step(0.005, effectiveGrow);
+          if (aCategory > 5.5) {
+            alpha *= (1.0 - smoothstep(aGroup * 0.55, aGroup * 0.55 + 0.24, uBloomProgress));
+            size *= 1.0 + 0.14 * sin(t * 2.6 + aSeed * 10.0);
+          }
+        } else if (aCategory < 8.5) {
+          float orderStart = aGroup * 0.52;
+          float openP = smoothstep(orderStart, orderStart + 0.36, uBloomProgress);
+          pos = mix(aStartPos, position, openP);
+          float rippleMask = smoothstep(0.0, 0.3, uRipple) * (1.0 - smoothstep(0.3, 1.0, uRipple));
+          pos += normalize(position - aStartPos + vec3(0.0001)) * rippleMask * 0.14;
+          alpha *= openP;
+          if (aCategory < 7.5) {
+            col *= 1.28 + rippleMask * 0.35;
+            size *= 1.04;
+          }
+          pos.x += sin(t * 0.62 + aSeed * 6.0) * 0.010 * uBreathAmp;
+          pos.y += cos(t * 0.55 + aSeed * 5.0) * 0.010 * uBreathAmp;
+        } else if (aCategory < 9.5) {
+          pos = cloudPos;
+          pos.y += uGrowProgress * 2.1 + uBloomProgress * 0.32;
+          alpha *= mix(0.26, 0.40, uColorProgress);
+        } else {
+          // 眼睛只使用白色线条：外眼廓、不完整虹膜弧与瞳孔环。
+          // 上下眼睑向眼裂收拢；虹膜和瞳孔保持原形，只被睑缘遮住，不再
+          // 随眨眼被压扁成一条线。
+          vec3 pureWhite = vec3(1.0, 0.996, 0.992);
+          vec3 rel = position - uEyeCenter;
+          float eyeScale = max(0.05, uEyeScale);
+          float eyeW = 0.255 * eyeScale;
+          float eyeH = 0.108 * eyeScale;
+          float ux = clamp(rel.x / eyeW, -1.0, 1.0);
+          float arch = pow(max(0.0, 1.0 - ux * ux), 0.72);
+          float yNorm = rel.y / eyeH;
+          float asym = (0.006 / 0.108) * sin((ux + 0.2) * 3.14159265);
+          float upperY = arch + ux * 0.010 / 0.108 + asym;
+          float lowerY = -arch * 0.82 + ux * 0.008 / 0.108 - asym * 0.45;
+          // Closed lids meet slightly below the eye's midline; the upper lid
+          // travels farther than the lower, as a natural blink does.
+          float seamY = (-0.031 - 0.005 * arch + ux * 0.0065) / 0.108;
+
+          float opening = smoothstep(0.035, 0.93, uEyeOpen);
+          float blink = clamp(uBlink, 0.0, 1.0);
+          float closure = clamp(1.0 - opening * (1.0 - blink), 0.0, 1.0);
+          float eyelid = smoothstep(0.0, 1.0, closure);
+          float lidGate = smoothstep(0.0, 0.08, uEyeOpen);
+          float rad = length(rel.xy);
+          bool isContour = aGroup < 0.5;
+          bool isFringe = aGroup > 0.5 && aGroup < 1.5 && rad > 0.086 * eyeScale;
+          float originalSide = rel.y;
+
+          if (isContour) {
+            yNorm = mix(yNorm, seamY, eyelid);
+            rel.y = yNorm * eyeH;
+            alpha *= lidGate;
+            if (originalSide < 0.0) alpha *= mix(1.0, 0.62, eyelid);
+            col = pureWhite * 1.38;
+            size *= 1.06;
+          } else if (isFringe) {
+            // The few pollen-like lash particles ride the upper lid and fade
+            // into the closed crease.
+            yNorm = mix(yNorm, seamY, eyelid);
+            rel.y = yNorm * eyeH;
+            alpha *= lidGate * (1.0 - 0.72 * eyelid);
+            col = pureWhite * 1.25;
+          } else {
+            // Iris, radial fibres and the pupil stay rigid; the moving lid
+            // aperture reveals or conceals them.
+            float upperBound = mix(upperY, seamY, eyelid);
+            float lowerBound = mix(lowerY, seamY, eyelid);
+            float insideUpper = 1.0 - smoothstep(upperBound - 0.045, upperBound + 0.030, yNorm);
+            float insideLower = smoothstep(lowerBound - 0.035, lowerBound + 0.035, yNorm);
+            alpha *= lidGate * insideUpper * insideLower;
+            if (aGroup < 1.5) {
+              col = pureWhite * 1.25;
+            } else if (aGroup < 2.5) {
+              col = pureWhite * 1.25;
+            } else {
+              col = pureWhite * 1.35;
+              size *= 1.05;
+            }
+          }
+
+          pos = uEyeCenter + rel + uEyeOffset;
+        }
+
+        // 未唤醒前保留极克制的暗银灰，唤醒后过渡到斑地锦标本色
+        col = mix(vec3(0.48, 0.52, 0.50), col, uColorProgress);
+
+        // 局部微弱闪烁
+        float twinkle = 0.88 + 0.12 * sin(uTime * 2.2 + aSeed * 62.8318);
+
+        if (uDissolve > 0.001) {
+          vec3 drift = normalize(aScatterPos + vec3(0.01, 0.25, 0.0)) * (uDissolve * 3.8);
+          drift.y += uDissolve * 1.1;
+          pos += drift;
+          alpha *= (1.0 - smoothstep(0.15, 1.0, uDissolve));
+        }
+
+        // The mature plant is now rendered by OrchidGarden; retain only the
+        // legacy seed, bud crown, drifting seed particles and eye layers.
+        if (aCategory > 1.5 && aCategory < 9.5) {
+          alpha = 0.0;
+          size = 0.0;
+        }
+
+        vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+        gl_Position = projectionMatrix * mvPos;
+        float depthScale = clamp(6.0 / max(1.0, -mvPos.z), 0.52, 1.85);
+        gl_PointSize = size * uSizeScale * uPixelRatio * depthScale;
+        vColor = col * uBrightness * twinkle;
+        vAlpha = clamp(alpha * twinkle, 0.0, 1.0) * activeMask;
+      }
+    `;
+
+    const FRAGMENT_SHADER = /* glsl */ `
+      varying vec3 vColor;
+      varying float vAlpha;
+      varying float vCategory;
+      varying float vSeed;
+      varying float vGroup;
+
+      void main() {
+        if (vAlpha < 0.01) discard;
+        vec2 centered = gl_PointCoord - vec2(0.5);
+        float d = length(centered);
+        if (d > 0.5) discard;
+
+        // 生物薄膜层更柔和朦胧，表层纤维与芽冠保留锐利微光
+        float edgeSoft = (vCategory > 10.5 && vCategory < 11.5) ? 0.04 : 0.16;
+        float crisp = smoothstep(0.50, edgeSoft, d);
+        float centerBoost = smoothstep(0.24, 0.0, d) * 0.28;
+        vec3 col = vColor * (0.92 + centerBoost);
+
+        if (vCategory > 7.5 && vCategory < 8.5) {
+          col *= 0.92 + 0.12 * sin(vSeed * 94.2477);
+        }
+        float alphaScale = (vCategory > 10.5 && vCategory < 11.5) ? 0.56 : 0.88;
+        gl_FragColor = vec4(col, crisp * vAlpha * alphaScale);
+      }
+    `;
+
+    class ParticleGarden {
+      constructor() {
+        this.maxCount = CONFIG.maxParticles;
+        this.rng = mulberry32(20261222);
+        this.eyeCenter = new THREE.Vector3(-0.56, 2.94, 0.07);
+        // 主茎：参考植物标本的直立生长姿态，保留轻微自然弯曲，不再呈规则螺旋。
+        this.vineCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0.02, -0.36, 0.00),
+          new THREE.Vector3(-0.02, 0.28, 0.015),
+          new THREE.Vector3(0.06, 0.92, 0.025),
+          new THREE.Vector3(0.13, 1.58, -0.015),
+          new THREE.Vector3(0.04, 2.22, 0.025),
+          new THREE.Vector3(0.18, 2.88, 0.045),
+          new THREE.Vector3(0.30, 3.48, 0.025),
+        ], false, 'catmullrom', 0.32);
+        this.geometry = this._buildGeometry();
+        this.smoothHandX = 0.5; this.smoothHandY = 0.5; this.smoothHandInf = 0;
+        this.uniforms = {
+          uTime: { value: 0 },
+          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 1.5) },
+          uSizeScale: { value: 1.0 },
+          uBrightness: { value: 1.0 },
+          uBreathAmp: { value: 1.0 },
+          uBreathSpeed: { value: 1.0 },
+          uColorProgress: { value: 0 },
+          uSeedProgress: { value: 0 },
+          uGermProgress: { value: 0 },
+          uGrowProgress: { value: 0 },
+          uBloomProgress: { value: 0 },
+          uEyeOpen: { value: 0 },
+          uBlink: { value: 0 },
+          uDissolve: { value: 0 },
+          uHandPos: { value: new THREE.Vector2(0.5, 0.5) },
+          uHandInfluence: { value: 0 },
+          uMaxCount: { value: CONFIG.defaultParams.count },
+          uEyeCenter: { value: this.eyeCenter },
+          uEyeOffset: { value: new THREE.Vector3() },
+          uEyeScale: { value: 1 },
+          uRipple: { value: 0 },
+        };
+        this.material = new THREE.ShaderMaterial({
+          vertexShader: VERTEX_SHADER,
+          fragmentShader: FRAGMENT_SHADER,
+          uniforms: this.uniforms,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.NormalBlending,
+        });
+        this.points = new THREE.Points(this.geometry, this.material);
+        this.points.frustumCulled = false;
+      }
+
+      getGrowthTipY(growProgress) { return this.vineCurve.getPoint(clamp(growProgress)).y; }
+
+      _buildGeometry() {
+        const N = this.maxCount;
+        const pos = new Float32Array(N * 3), scatter = new Float32Array(N * 3), start = new Float32Array(N * 3), col = new Float32Array(N * 3);
+        const size = new Float32Array(N), seed = new Float32Array(N), appear = new Float32Array(N), cat = new Float32Array(N), grp = new Float32Array(N);
+        const C = {
+          cyan: hexToRgb(CONFIG.colors.cyanGreen),
+          deepG: hexToRgb(CONFIG.colors.deepGreen),
+          lake: hexToRgb(CONFIG.colors.lakeBlue),
+          mag: hexToRgb(CONFIG.colors.magenta),
+          pink: hexToRgb(CONFIG.colors.softPink),
+          lav: hexToRgb(CONFIG.colors.lavender),
+          deep: hexToRgb(CONFIG.colors.deepBlue),
+          yel: hexToRgb(CONFIG.colors.gooseYellow),
+          lime: hexToRgb(CONFIG.colors.seedLime),
+          olive: hexToRgb(CONFIG.colors.seedOlive),
+          membrane: hexToRgb(CONFIG.colors.seedMembrane),
+          mint: hexToRgb(CONFIG.colors.mintGreen),
+          white: hexToRgb(CONFIG.colors.creamWhite),
+          tip: hexToRgb(CONFIG.colors.budTipPink),
+          violet: hexToRgb(CONFIG.colors.budViolet),
+        };
+        let idx = 0; const r = () => this.rng();
+        const mixRgb = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+        const push = (p, st, cRgb, sz, ap, ca, gr = 0) => {
+          if (idx >= N) return;
+          const i3 = idx * 3;
+          pos[i3] = p[0]; pos[i3 + 1] = p[1]; pos[i3 + 2] = p[2];
+          start[i3] = st[0]; start[i3 + 1] = st[1]; start[i3 + 2] = st[2];
+          const th = r() * Math.PI * 2, ph = Math.acos(2 * r() - 1), rad = 0.85 + Math.pow(r(), 0.72) * 2.45;
+          scatter[i3] = rad * Math.sin(ph) * Math.cos(th) * 1.48;
+          scatter[i3 + 1] = rad * Math.cos(ph) * 0.85 + 0.14;
+          scatter[i3 + 2] = rad * Math.sin(ph) * Math.sin(th) * 0.65;
+          col[i3] = cRgb[0]; col[i3 + 1] = cRgb[1]; col[i3 + 2] = cRgb[2];
+          size[idx] = sz; seed[idx] = r(); appear[idx] = ap; cat[idx] = ca; grp[idx] = gr; idx++;
+        };
+
+        // 1. 斑地锦种子主体与内部层次（近水滴/三棱果轮廓，宽肩圆润、顶部微收、带自然褶皱与深浅渐变）
+        const seamShift = Math.PI * 0.5;
+        for (let i = 0; i < 5200; i++) {
+          const v = Math.acos(1 - 2 * r());
+          const sinV = Math.sin(v);
+          const cosV = Math.cos(v);
+
+          // 参照图片：上部宽圆、下部略收尖的水滴状比例
+          const dropEnvelope = Math.pow(sinV, 0.78) * (1.0 - 0.16 * cosV);
+          const theta = r() * Math.PI * 2;
+          const rawLobe = Math.cos(3.0 * (theta - seamShift));
+          const lobeShape = rawLobe >= 0
+            ? Math.pow(rawLobe, 0.64)
+            : -Math.pow(-rawLobe, 0.75);
+
+          // 纵向褶皱与微凸颗粒
+          const wrinkle =
+            0.055 * Math.sin(7.0 * theta + cosV * 5.2) * sinV +
+            0.032 * Math.cos(15.0 * theta - cosV * 8.5) * Math.sin(v * 3.0) +
+            0.018 * Math.sin(24.0 * theta + v * 12.0);
+
+          const isCore = i < 1650;
+          const shellFrac = isCore ? (0.18 + Math.pow(r(), 0.52) * 0.72) : (0.93 + r() * 0.08);
+          const rad = (0.46 * dropEnvelope * (1.0 + 0.24 * lobeShape) + wrinkle * 0.45) * shellFrac;
+
+          const x = rad * Math.cos(theta) * 1.04;
+          const z = rad * Math.sin(theta) * 0.90;
+          const y = cosV * 0.50 * (1.0 + 0.12 * cosV) * (0.76 + 0.24 * shellFrac) - 0.03;
+
+          const heightGrad = clamp((y + 0.52) / 1.05, 0, 1);
+          let cPick;
+          if (isCore) {
+            cPick = mixRgb(C.olive, C.lime, heightGrad * 0.75 + r() * 0.25);
+            if (r() < 0.18) cPick = mixRgb(cPick, C.white, 0.4);
+          } else if (lobeShape > 0.35) {
+            cPick = r() < 0.62 ? C.lime : C.mint;
+          } else if (lobeShape < -0.35) {
+            cPick = r() < 0.65 ? C.olive : C.membrane;
+          } else {
+            cPick = mixRgb(C.olive, C.mint, 0.45 + 0.55 * heightGrad);
+          }
+
+          const sz = isCore ? (1.8 + r() * 1.3) : (2.0 + r() * 1.5);
+          const normAngle = ((theta - seamShift) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+          const nearestLobe = Math.floor(((normAngle + Math.PI / 3) % (Math.PI * 2)) / (Math.PI * 2 / 3));
+          push([x, y, z], [x, y, z], cPick, sz, 0, 0, nearestLobe);
+        }
+
+        // 1b. 种子表面卷曲白色/乳白色纤毛与细纹（斑地锦种子标志性微观特征）
+        for (let f = 0; f < 96; f++) {
+          const baseTheta = r() * Math.PI * 2;
+          const baseV = 0.38 + r() * 2.38;
+          const segs = 14;
+          const dirSign = r() < 0.5 ? 1 : -1;
+          for (let s = 0; s < segs; s++) {
+            const u = s / (segs - 1);
+            const v = baseV + (u - 0.5) * 0.24;
+            const sinV = Math.sin(v);
+            const cosV = Math.cos(v);
+            const curl = Math.sin(u * Math.PI * 2.2) * 0.085 * dirSign;
+            const theta = baseTheta + curl;
+            const dropEnvelope = Math.pow(Math.max(0.08, sinV), 0.78) * (1.0 - 0.16 * cosV);
+            const lobeShape = Math.cos(3.0 * (theta - seamShift));
+            const rad = 0.46 * dropEnvelope * (1.0 + 0.24 * lobeShape) + 0.022 + u * 0.024;
+
+            const x = rad * Math.cos(theta) * 1.04;
+            const z = rad * Math.sin(theta) * 0.90;
+            const y = cosV * 0.50 * (1.0 + 0.12 * cosV) - 0.03;
+
+            const cPick = r() < 0.72 ? C.white : mixRgb(C.membrane, C.lav, 0.35);
+            const normAngle = ((theta - seamShift) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+            const nearestLobe = Math.floor(((normAngle + Math.PI / 3) % (Math.PI * 2)) / (Math.PI * 2 / 3));
+            push([x, y, z], [x, y, z], cPick, 1.55 + (1.0 - u) * 0.95, 0, 0, nearestLobe);
+          }
+        }
+
+        // 1c. 外缘半透明生物薄膜（轻盈朦胧的灰白/淡紫绿外壳）
+        for (let i = 0; i < 1850; i++) {
+          const v = Math.acos(1 - 2 * r());
+          const sinV = Math.sin(v);
+          const cosV = Math.cos(v);
+          const theta = r() * Math.PI * 2;
+          const dropEnvelope = Math.pow(sinV, 0.76) * (1.0 - 0.14 * cosV);
+          const lobeShape = Math.cos(3.0 * (theta - seamShift));
+          const shellR = 0.495 * dropEnvelope * (1.0 + 0.25 * lobeShape) + 0.025 + r() * 0.055;
+
+          const x = shellR * Math.cos(theta) * 1.08;
+          const z = shellR * Math.sin(theta) * 0.94;
+          const y = cosV * 0.52 * (1.0 + 0.12 * cosV) - 0.03;
+
+          const cPick = mixRgb(C.membrane, cosV > 0.35 ? C.lav : C.mint, 0.32 + r() * 0.3);
+          const normAngle = ((theta - seamShift) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+          const nearestLobe = Math.floor(((normAngle + Math.PI / 3) % (Math.PI * 2)) / (Math.PI * 2 / 3));
+          push([x, y, z], [x, y, z], cPick, 2.2 + r() * 1.8, 0, 11, nearestLobe);
+        }
+
+        // 1d. 底部细微残留根须/柄痕
+        for (let i = 0; i < 140; i++) {
+          const u = r();
+          const ang = r() * Math.PI * 2;
+          const rad = (0.045 * (1 - u) + 0.008) * Math.sqrt(r());
+          const x = Math.cos(ang) * rad;
+          const z = Math.sin(ang) * rad;
+          const y = -0.54 - u * 0.11;
+          push([x, y, z], [x, y, z], r() < 0.6 ? C.white : C.membrane, 1.4 + r() * 0.9, 0, 0, 0);
+        }
+
+        // 1e. 种子周围缓慢脱离、漂浮并回归的呼吸微粒
+        for (let i = 0; i < 720; i++) {
+          const v = Math.acos(1 - 2 * r());
+          const theta = r() * Math.PI * 2;
+          const rad = 0.56 + r() * 0.28;
+          const x = rad * Math.sin(v) * Math.cos(theta);
+          const y = rad * Math.cos(v) * 1.05 - 0.02;
+          const z = rad * Math.sin(v) * Math.sin(theta) * 0.9;
+          const cPick = r() < 0.35 ? C.tip : (r() < 0.7 ? C.mint : C.white);
+          push([x, y, z], [x, y, z], cPick, 1.35 + r() * 1.3, 0, 12, i % 3);
+        }
+
+        // 2. 种子顶部：三片兰花外瓣与三瓣果一一对应。
+        //    三瓣果的三个果瓣由 aGroup 0/1/2 区分；顶点着色器在萌发时
+        //    用同一个果瓣转轴把果壳和其顶端花瓣一起翻开，所以每片花瓣
+        //    都长在对应果瓣的上方，而不是另做一套旋转。花瓣沿用成熟
+        //    兰花外轮三瓣的宽形曲线、杯曲和紫蓝渐变，此时尚未舒展。
+        const crownDeep = hexToRgb('#6350B8');
+        const crownMid = hexToRgb('#8570D6');
+        const crownEdge = hexToRgb('#D8CDFC');
+        const crownGlint = hexToRgb('#F7F4FF');
+        const crownBase = hexToRgb('#4E3894');
+        const crownPivotY = 0.445;
+        const crownLobePhase = Math.PI * 0.5; // 与果壳 aGroup 的方位和顶点着色器一致
+        const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+        const crownPetals = [
+          { group: 0, length: 0.35, halfWidth: 0.084, shapePower: 0.64, tilt: 0.82,
+            zBase: -0.018, tipCurl: -0.060, cup: 0.058, arch: 0.028, phase: 0.55 },
+          { group: 1, length: 0.35, halfWidth: 0.086, shapePower: 0.62, tilt: 0.82,
+            zBase: -0.018, tipCurl: -0.060, cup: 0.058, arch: 0.030, phase: 0.0 },
+          { group: 2, length: 0.35, halfWidth: 0.084, shapePower: 0.64, tilt: 0.82,
+            zBase: -0.018, tipCurl: -0.060, cup: 0.058, arch: 0.028, phase: 0.9 },
+        ];
+
+        crownPetals.forEach((petal) => {
+          const phi = petal.group * 2.0943951 + crownLobePhase;
+          const rx = Math.cos(phi), rz = Math.sin(phi);
+          const tx = -Math.sin(phi), tz = Math.cos(phi);
+          const sinT = Math.sin(petal.tilt), cosT = Math.cos(petal.tilt);
+          for (let i = 0; i < 248; i++) {
+            const u = 0.004 + r() * 0.992;
+            const v = r() * 2 - 1;
+            const av = Math.abs(v);
+            const sinU = Math.max(0, Math.sin(Math.PI * u));
+            const shape = Math.pow(sinU, petal.shapePower);
+            const ruffle = 1 + 0.032 * Math.sin((u * 2.8 + petal.phase) * Math.PI * 2) * (0.55 + 0.45 * av);
+            const width = petal.halfWidth * shape * Math.max(0.25, ruffle);
+            const longitudinal = u * petal.length;
+            const lateral = v * width;
+            const bulge = petal.zBase + petal.tipCurl * u * u
+              + petal.cup * Math.cos(v * Math.PI * 0.5) * shape
+              + petal.arch * Math.sin(Math.PI * u)
+              + (r() - 0.5) * 0.010;
+
+            // 每片花瓣沿对应果瓣的径向立起：中轴 D、切向 T、外法线 N。
+            const px = rx * (sinT * longitudinal + cosT * bulge) + tx * lateral;
+            const py = crownPivotY + cosT * longitudinal - sinT * bulge;
+            const pz = rz * (sinT * longitudinal + cosT * bulge) + tz * lateral;
+
+            let color = mixRgb(crownBase, crownMid, sstep(0.0, 0.55, u));
+            color = mixRgb(color, crownDeep, 0.35 * (1 - sstep(0.0, 0.24, u)));
+            color = mixRgb(color, crownEdge, 0.62 * sstep(0.55, 1.0, av) + 0.20 * sstep(0.82, 1.0, u));
+            const shade = 0.88 + 0.20 * sinU * (0.78 + 0.22 * v) + (r() - 0.5) * 0.08;
+            color = color.map((c) => Math.min(1, Math.max(0, c * shade)));
+            if (r() < 0.045 + 0.025 * av) color = mixRgb(color, crownGlint, 0.40 + 0.32 * r());
+
+            push(
+              [px, py, pz],
+              [px, py, pz],
+              color,
+              1.7 + r() * 1.0 + av * 0.20,
+              0, 1, petal.group
+            );
+          }
+        });
+
+        // 三瓣共同生长的基部：与种子顶部连成一体，颜色承接成品花心。
+        for (let i = 0; i < 48; i++) {
+          const a = r() * Math.PI * 2;
+          const rr = Math.sqrt(r()) * 0.042;
+          const x = Math.cos(a) * rr;
+          const z = Math.sin(a) * rr * 0.72 + 0.008;
+          const y = crownPivotY + (r() - 0.5) * 0.028;
+          const c = mixRgb(crownBase, crownMid, 0.30 + r() * 0.55);
+          push([x, y, z], [x, y, z], c, 2.0 + r() * 1.0, 0, 1, 1);
+        }
+
+        // 3. 主藤蔓：直立、略有弯曲的绿色立体主茎。
+        // 采用连续截面粒子形成圆润体积，颜色以深植物绿为主，局部出现嫩绿受光面。
+        const worldUp = new THREE.Vector3(0, 0, 1);
+        const rings = 280;
+        const ringPts = 14;
+        for (let i = 0; i < rings; i++) {
+          const t = i / (rings - 1);
+          const pt = this.vineCurve.getPoint(t);
+          const tangent = this.vineCurve.getTangent(t).normalize();
+          const binormal = new THREE.Vector3().crossVectors(tangent, worldUp).normalize();
+          if (binormal.lengthSq() < 1e-4) binormal.set(1, 0, 0);
+          const normal3d = new THREE.Vector3().crossVectors(binormal, tangent).normalize();
+          const radius = lerp(0.082, 0.025, Math.pow(t, 0.78));
+          const organic = 1 + 0.055 * Math.sin(t * 31) + 0.025 * Math.sin(t * 67);
+          for (let j = 0; j < ringPts; j++) {
+            const theta = (j / ringPts) * Math.PI * 2 + 0.12 * Math.sin(t * 10);
+            const cs = Math.cos(theta), sn = Math.sin(theta);
+            const px = pt.x + (binormal.x * cs + normal3d.x * sn) * radius * organic;
+            const py = pt.y + (binormal.y * cs + normal3d.y * sn) * radius * organic;
+            const pz = pt.z + (binormal.z * cs + normal3d.z * sn) * radius * organic;
+            const light = cs * -0.25 + sn * 0.55 + 0.25 * Math.sin(t * 8);
+            const cPick = light > 0.42 ? C.mint : (light > -0.10 ? C.deepG : C.olive);
+            push([px, py, pz], [0.02, -0.36, 0], cPick,
+              (light > 0.42 ? 2.35 : 1.85) + (1 - t) * 0.35,
+              t * 0.64, 2, 0);
+          }
+        }
+
+        // 3b. 主茎表面的细微纵向生长纹理：替代机械双螺旋，保留自然茎秆质感。
+        for (let ridge = 0; ridge < 3; ridge++) {
+          for (let i = 0; i < 155; i++) {
+            const t = 0.05 + (i / 154) * 0.91;
+            const pt = this.vineCurve.getPoint(t);
+            const tangent = this.vineCurve.getTangent(t).normalize();
+            const bn = new THREE.Vector3().crossVectors(tangent, worldUp).normalize();
+            if (bn.lengthSq() < 1e-4) bn.set(1, 0, 0);
+            const nn = new THREE.Vector3().crossVectors(bn, tangent).normalize();
+            const a = ridge * Math.PI * 2 / 3 + 0.08 * Math.sin(t * 12 + ridge);
+            const rr = lerp(0.078, 0.024, Math.pow(t, 0.78)) * 1.012;
+            const pnt = pt.clone()
+              .add(bn.clone().multiplyScalar(Math.cos(a) * rr))
+              .add(nn.clone().multiplyScalar(Math.sin(a) * rr));
+            push([pnt.x, pnt.y, pnt.z], [0.02, -0.36, 0],
+              ridge === 1 ? C.mint : C.deepG, 1.45 + r() * 0.45,
+              t * 0.64, 2, ridge);
+          }
+        }
+
+        // 主茎节点膨大：少量绿色微粒形成兰花茎节与侧枝连接处的自然结节。
+        [0.16, 0.27, 0.39, 0.53, 0.65, 0.77, 0.87].forEach((t, ni) => {
+          const center = this.vineCurve.getPoint(t);
+          for (let j = 0; j < 54; j++) {
+            const a = r() * Math.PI * 2, v = Math.acos(2 * r() - 1);
+            const rr = 0.032 + r() * 0.035;
+            const pnt = center.clone().add(new THREE.Vector3(Math.sin(v) * Math.cos(a) * rr,
+              Math.cos(v) * rr * 0.72, Math.sin(v) * Math.sin(a) * rr));
+            push([pnt.x, pnt.y, pnt.z], [0.02, -0.36, 0], r() < 0.62 ? C.deepG : C.mint,
+              1.45 + r() * 0.8, t * 0.64, 2, ni);
+          }
+        });
+
+        // 4. 六组不对称自然侧枝：从主茎节点向两侧弧形伸展，枝端略微上扬。
+        const branchSpecs = [
+          { t: 0.26, dir: -1, len: 0.98, up: 0.30, arch: 0.26, z: 0.16 },
+          { t: 0.39, dir:  1, len: 0.88, up: 0.46, arch: 0.28, z: -0.14 },
+          { t: 0.53, dir: -1, len: 0.82, up: 0.35, arch: 0.22, z: 0.12 },
+          { t: 0.65, dir:  1, len: 1.02, up: 0.52, arch: 0.27, z: -0.12 },
+          { t: 0.77, dir: -1, len: 0.72, up: 0.34, arch: 0.20, z: 0.10 },
+          { t: 0.87, dir:  1, len: 0.64, up: 0.28, arch: 0.18, z: -0.08 },
+        ];
+        branchSpecs.forEach((b, bi) => {
+          const origin = this.vineCurve.getPoint(b.t);
+          const end = new THREE.Vector3(origin.x + b.dir * b.len, origin.y + b.up, origin.z + b.z);
+          const mid1 = origin.clone().lerp(end, 0.34);
+          mid1.y += b.arch;
+          mid1.x += b.dir * 0.10;
+          mid1.z += b.z * 0.35;
+          const mid2 = origin.clone().lerp(end, 0.72);
+          mid2.y += b.arch * 0.46;
+          mid2.x -= b.dir * 0.035;
+          const curve = new THREE.CatmullRomCurve3([origin, mid1, mid2, end], false, 'centripetal');
+          const segs = 94;
+          for (let i = 0; i < segs; i++) {
+            const u = i / (segs - 1);
+            const pt = curve.getPoint(u);
+            const tan = curve.getTangent(u).normalize();
+            const bn = new THREE.Vector3().crossVectors(tan, worldUp).normalize();
+            if (bn.lengthSq() < 1e-4) bn.set(1, 0, 0);
+            const n3 = new THREE.Vector3().crossVectors(bn, tan).normalize();
+            const br = lerp(0.036, 0.008, Math.pow(u, 0.82));
+            for (let k = 0; k < 7; k++) {
+              const a = (k / 7) * Math.PI * 2 + 0.18 * Math.sin(u * 7 + bi);
+              const px = pt.x + (bn.x * Math.cos(a) + n3.x * Math.sin(a)) * br;
+              const py = pt.y + (bn.y * Math.cos(a) + n3.y * Math.sin(a)) * br;
+              const pz = pt.z + (bn.z * Math.cos(a) + n3.z * Math.sin(a)) * br;
+              const highlight = Math.sin(a + 0.6) > 0.45;
+              const cPick = highlight ? C.mint : (u < 0.55 ? C.deepG : C.olive);
+              push([px, py, pz], [origin.x, origin.y, origin.z], cPick,
+                (highlight ? 2.0 : 1.65) + (1 - u) * 0.45,
+                Math.min(0.95, b.t * 0.62 + u * 0.20), 3, bi);
+            }
+          }
+        });
+
+        // 5. 六根纤细末梢枝，形成花序分布的自然过渡。
+        for (let i = 0; i < 6; i++) {
+          const t = 0.30 + i * 0.115;
+          const origin = this.vineCurve.getPoint(Math.min(0.90, t));
+          const dir = i % 2 === 0 ? -1 : 1;
+          const endX = origin.x + dir * (0.24 + (i % 3) * 0.055), endY = origin.y + 0.18 + (i % 2) * 0.06;
+          for (let j = 0; j < 55; j++) {
+            const u = j / 55;
+            push([origin.x + (endX - origin.x) * u, origin.y + (endY - origin.y) * u + Math.sin(u * Math.PI) * 0.05, origin.z], [origin.x, origin.y, origin.z], C.mint, 1.55 + (1 - u) * 0.45, t * 0.62 + 0.12 + u * 0.14, 4, i);
+          }
+        }
+
+        // 6. 兰花基生叶与茎生叶：宽窄错落、具有弯曲厚度的半透明粒子叶片。
+        const leafSpecs = [
+          { t: 0.10, side: -1, len: 0.82, width: 0.22, angle: -0.30, z: 0.18 },
+          { t: 0.13, side:  1, len: 0.72, width: 0.19, angle:  0.46, z: -0.18 },
+          { t: 0.20, side: -1, len: 0.60, width: 0.16, angle: -0.68, z: 0.24 },
+          { t: 0.26, side:  1, len: 0.54, width: 0.15, angle:  0.72, z: -0.20 },
+          { t: 0.37, side: -1, len: 0.48, width: 0.13, angle: -0.55, z: 0.15 },
+          { t: 0.48, side:  1, len: 0.42, width: 0.12, angle:  0.58, z: -0.16 },
+          { t: 0.62, side: -1, len: 0.38, width: 0.105, angle: -0.48, z: 0.12 },
+          { t: 0.74, side:  1, len: 0.34, width: 0.095, angle:  0.52, z: -0.12 },
+        ];
+        leafSpecs.forEach((leaf, li) => {
+          const origin = this.vineCurve.getPoint(leaf.t);
+          const angle = leaf.angle + (leaf.side < 0 ? Math.PI : 0);
+          const L = leaf.len, W = leaf.width;
+          // 表面粒子：叶片中脉隆起、边缘微波浪、叶尖自然收尖。
+          for (let j = 0; j < 245; j++) {
+            const u = 0.018 + r() * 0.964;
+            const v = (r() * 2 - 1);
+            const envelope = Math.pow(Math.sin(Math.PI * Math.pow(u, 0.82)), 0.72);
+            const ripple = 1 + 0.075 * Math.sin(u * 27 + li * 1.9) + 0.025 * Math.sin(u * 61);
+            const lateral = v * W * envelope * ripple;
+            const arch = Math.sin(u * Math.PI) * (0.095 + li % 3 * 0.018);
+            const bend = Math.sin(u * Math.PI * 0.88) * 0.075 * leaf.side;
+            const lx = Math.cos(angle) * (u * L) - Math.sin(angle) * (lateral + bend);
+            const ly = Math.sin(angle) * (u * L) + Math.cos(angle) * (lateral + bend);
+            const lz = leaf.z + arch - Math.abs(v) * 0.018 + (r() - 0.5) * 0.018;
+            const shade = r();
+            const c = shade < 0.28 ? C.deepG : shade < 0.78 ? mixRgb(C.cyan, C.mint, 0.28 + r() * 0.36) : C.mint;
+            push([origin.x + lx, origin.y + ly, origin.z + lz], [origin.x, origin.y, origin.z], c,
+              1.15 + r() * 0.75, 0.10 + leaf.t * 0.56, 5, li);
+          }
+          // 连续主叶脉。
+          for (let j = 0; j < 62; j++) {
+            const u = j / 61;
+            const lx = Math.cos(angle) * u * L;
+            const ly = Math.sin(angle) * u * L + Math.cos(angle) * Math.sin(u * Math.PI) * 0.075 * leaf.side;
+            push([origin.x + lx, origin.y + ly, origin.z + leaf.z + Math.sin(u * Math.PI) * 0.105],
+              [origin.x, origin.y, origin.z], j % 5 === 0 ? C.mint : C.cyan, 1.2 + r() * 0.45,
+              0.10 + leaf.t * 0.56, 5, li);
+          }
+          // 稀疏侧叶脉，保持自然而非网格状。
+          for (let k = 0; k < 7; k++) {
+            const u = 0.22 + k * 0.095;
+            for (let q = 0; q < 7; q++) {
+              const f = q / 6;
+              const sign = k % 2 ? -1 : 1;
+              const lateral = sign * f * W * Math.pow(Math.sin(Math.PI * u), 0.72) * 0.82;
+              const along = u + f * 0.035;
+              const lx = Math.cos(angle) * (along * L) - Math.sin(angle) * lateral;
+              const ly = Math.sin(angle) * (along * L) + Math.cos(angle) * lateral;
+              push([origin.x + lx, origin.y + ly, origin.z + leaf.z + 0.045], [origin.x, origin.y, origin.z], C.mint,
+                1.0 + r() * 0.35, 0.10 + leaf.t * 0.56, 5, li);
+            }
+          }
+        });
+
+        // 7. Digital Orchid：14朵独立兰花。主花中心坐标固定，供白色眼睛与眨眼系统继续使用。
+        const flowers = [
+          { pos: [-0.56, 2.94, 0.06], vineT: 0.96, R: 0.37, rot: 0.18, order: 0.82, isMain: true, tilt: -0.08 },
+          { pos: [0.88, 2.62, -0.045], vineT: 0.82, R: 0.155, rot: -0.20, order: 0.72, tilt: 0.18 },
+          { pos: [1.10, 2.46, 0.035], vineT: 0.80, R: 0.122, rot: 0.17, order: 0.70, tilt: -0.22 },
+          { pos: [0.73, 2.39, 0.075], vineT: 0.78, R: 0.116, rot: 0.42, order: 0.68, tilt: 0.28 },
+          { pos: [-0.91, 2.12, 0.04], vineT: 0.64, R: 0.145, rot: 0.36, order: 0.53, tilt: -0.16 },
+          { pos: [-1.10, 2.27, -0.035], vineT: 0.66, R: 0.112, rot: -0.12, order: 0.55, tilt: 0.20 },
+          { pos: [-0.72, 2.31, 0.09], vineT: 0.67, R: 0.108, rot: 0.28, order: 0.56, tilt: -0.30 },
+          { pos: [1.12, 1.91, -0.04], vineT: 0.48, R: 0.140, rot: -0.16, order: 0.43, tilt: 0.18 },
+          { pos: [1.31, 2.04, 0.045], vineT: 0.50, R: 0.108, rot: 0.34, order: 0.45, tilt: -0.24 },
+          { pos: [0.91, 2.10, 0.08], vineT: 0.49, R: 0.102, rot: -0.38, order: 0.44, tilt: 0.26 },
+          { pos: [-0.48, 1.42, 0.05], vineT: 0.30, R: 0.132, rot: 0.55, order: 0.27, tilt: -0.18 },
+          { pos: [-0.66, 1.57, -0.04], vineT: 0.32, R: 0.102, rot: 0.12, order: 0.29, tilt: 0.25 },
+          { pos: [0.62, 1.26, 0.03], vineT: 0.24, R: 0.124, rot: -0.44, order: 0.22, tilt: -0.24 },
+          { pos: [0.81, 1.43, -0.045], vineT: 0.27, R: 0.100, rot: 0.20, order: 0.24, tilt: 0.16 },
+        ];
+
+        // 根系：由主茎基部向下与两侧舒展，根须本身也是有体积的绿色粒子管。
+        const rootSpecs = [
+          [[0.00, -0.34, 0.00], [-0.08, -0.62, 0.08], [-0.28, -0.86, 0.14], [-0.48, -0.98, 0.16]],
+          [[0.02, -0.34, 0.00], [0.14, -0.60, -0.08], [0.35, -0.78, -0.14], [0.58, -0.90, -0.18]],
+          [[0.00, -0.35, 0.01], [-0.02, -0.68, -0.12], [0.02, -0.96, -0.18], [0.10, -1.12, -0.20]],
+          [[-0.01, -0.34, 0.00], [-0.20, -0.55, -0.04], [-0.42, -0.64, -0.08], [-0.66, -0.68, -0.10]],
+          [[0.03, -0.34, 0.02], [0.22, -0.48, 0.12], [0.42, -0.58, 0.18], [0.70, -0.62, 0.22]],
+        ];
+        rootSpecs.forEach((pts, ri) => {
+          const curve = new THREE.CatmullRomCurve3(pts.map(v => new THREE.Vector3(...v)), false, 'centripetal', 0.35);
+          for (let i = 0; i < 90; i++) {
+            const u = i / 89, pt = curve.getPoint(u), tangent = curve.getTangent(u).normalize();
+            let a = new THREE.Vector3().crossVectors(tangent, new THREE.Vector3(0, 0, 1)).normalize();
+            if (a.lengthSq() < 1e-5) a.set(1, 0, 0);
+            const b = new THREE.Vector3().crossVectors(tangent, a).normalize();
+            const radius = lerp(0.025, 0.0045, Math.pow(u, 0.78));
+            for (let j = 0; j < 4; j++) {
+              const ang = j / 4 * Math.PI * 2 + u * 1.7;
+              const rr = radius * (0.88 + 0.18 * Math.sin(ang * 3 + ri));
+              const pnt = pt.clone().add(a.clone().multiplyScalar(Math.cos(ang) * rr)).add(b.clone().multiplyScalar(Math.sin(ang) * rr));
+              push([pnt.x, pnt.y, pnt.z], [0, -0.35, 0], j === 0 ? C.mint : C.deepG,
+                1.35 + r() * 0.55, 0.08 + u * 0.10, 2, ri);
+            }
+          }
+        });
+
+        // 每朵兰花的花梗、三片萼片、两片侧花瓣、一片中央唇瓣与花蕊柱。
+        flowers.forEach((fl, fi) => {
+          const anchor = this.vineCurve.getPoint(fl.vineT);
+          const target = new THREE.Vector3(...fl.pos);
+          const distance = anchor.distanceTo(target);
+          const stemMid = anchor.clone().lerp(target, 0.52);
+          stemMid.y += Math.max(0.035, distance * 0.10);
+          stemMid.z += fl.tilt * 0.10;
+          const stemCurve = new THREE.CatmullRomCurve3([anchor, stemMid, target], false, 'centripetal');
+          const stemSamples = Math.floor(38 + distance * 95);
+          for (let j = 0; j < stemSamples; j++) {
+            const u = r(), pt = stemCurve.getPoint(u);
+            const radius = lerp(0.023, 0.008, u) * Math.sqrt(r());
+            const a = r() * Math.PI * 2;
+            push([pt.x + Math.cos(a) * radius, pt.y + Math.sin(a) * radius, pt.z + (r() - 0.5) * radius],
+              [anchor.x, anchor.y, anchor.z], r() < 0.22 ? C.mint : C.deepG,
+              1.45 + r() * 0.65, Math.min(0.95, fl.vineT * 0.62 + u * 0.20), 3, fi);
+          }
+
+          // 中央蕊柱与花药：紧凑的粉紫粒子团，带少量暖橙色微粒。
+          const centerCount = fl.isMain ? 185 : 92;
+          for (let i = 0; i < centerCount; i++) {
+            const a = r() * Math.PI * 2;
+            const rr = fl.R * (0.045 + Math.pow(r(), 0.72) * 0.15);
+            const y = (r() - 0.5) * fl.R * 0.11;
+            const z = fl.pos[2] + 0.025 + Math.sqrt(Math.max(0, 1 - (rr / (fl.R * 0.22)) ** 2)) * 0.035;
+            const roll = r();
+            const color = roll < 0.48 ? C.pink : roll < 0.78 ? C.mag : roll < 0.90 ? C.yel : C.tip;
+            push([fl.pos[0] + Math.cos(a) * rr, fl.pos[1] + y, z], fl.pos, color,
+              1.55 + r() * 1.0, 0.88 + fl.order * 0.1, 7, fl.order);
+          }
+          // 细长花药柱，保持微小的兰花蕊柱辨识度。
+          for (let k = 0; k < 18; k++) {
+            const u = k / 17;
+            const a = k * 2.399963;
+            const rr = fl.R * (0.035 + u * 0.075);
+            push([fl.pos[0] + Math.cos(a) * rr, fl.pos[1] + u * fl.R * 0.22 - fl.R * 0.08,
+              fl.pos[2] + 0.055 + u * fl.R * 0.10], fl.pos, k % 4 === 0 ? C.yel : C.pink,
+              1.45 + r() * 0.45, 0.92, 7, fl.order);
+          }
+
+          // Tepal anatomy: 0-2 外轮萼片，3-4 内轮侧花瓣，5 中央下垂唇瓣。
+          for (let petal = 0; petal < 6; petal++) {
+            const isSepal = petal < 3;
+            const isLip = petal === 5;
+            const baseAngle = fl.rot + (petal * Math.PI / 3) + (isLip ? Math.PI * 0.5 : 0);
+            const length = fl.R * (isLip ? 0.84 : isSepal ? 0.92 : 0.80);
+            const width = fl.R * (isLip ? 0.34 : isSepal ? 0.205 : 0.265);
+            const count = fl.isMain ? 255 : (fl.R > 0.14 ? 155 : 128);
+            for (let i = 0; i < count; i++) {
+              const u = 0.035 + Math.pow(r(), 0.86) * 0.94;
+              const across = (r() * 2 - 1);
+              const envelopeBase = Math.pow(Math.sin(Math.PI * Math.pow(u, 0.82)), isLip ? 0.58 : 0.72);
+              const lipFlare = isLip ? (0.72 + 0.42 * u) : (0.90 + 0.10 * Math.sin(u * Math.PI));
+              const lateral = across * width * envelopeBase * lipFlare * (1 + 0.06 * Math.sin(u * 19 + petal));
+              const radial = u * length;
+              const ca = Math.cos(baseAngle), sa = Math.sin(baseAngle);
+              const x = ca * radial - sa * lateral;
+              const y = sa * radial + ca * lateral;
+              const cup = Math.sin(u * Math.PI) * (isLip ? 0.085 : 0.055) * fl.R;
+              const fold = Math.sin(u * 16 + petal * 1.8) * 0.012 * fl.R;
+              const z = fl.pos[2] + fl.tilt * radial * 0.22 + cup + fold + across * across * 0.018 * fl.R
+                + (isLip ? -0.018 * fl.R : (isSepal ? 0.006 : 0.018) * fl.R) + (r() - 0.5) * 0.014 * fl.R;
+              const roll = r();
+              let color;
+              if (u < 0.22) color = roll < 0.62 ? C.pink : C.mag;
+              else if (isLip) color = roll < 0.52 ? C.mag : roll < 0.82 ? C.pink : C.lav;
+              else if (isSepal) color = roll < 0.68 ? C.lav : roll < 0.88 ? C.deep : C.pink;
+              else color = roll < 0.62 ? C.lav : roll < 0.88 ? C.pink : C.deep;
+              // 花瓣表面由微粒云组成，中心密集、边缘略疏，粒径保持细小。
+              const sizeRoll = r();
+              const particleSize = sizeRoll < 0.76 ? 1.05 + r() * 0.48 : sizeRoll < 0.96 ? 1.55 + r() * 0.42 : 2.05 + r() * 0.35;
+              push([fl.pos[0] + x, fl.pos[1] + y, z], fl.pos, color, particleSize,
+                0.92 + fl.order * 0.06, 8, fl.order);
+            }
+          }
+
+          // 部分花序节点保留紧闭花苞，作为盛开花朵之间的自然过渡。
+          if (fi % 3 === 1 || fi === 4 || fi === 10) {
+            for (let i = 0; i < 46; i++) {
+              const a = r() * Math.PI * 2, b = Math.acos(2 * r() - 1);
+              const rr = fl.R * 0.13 * Math.pow(r(), 0.65);
+              push([fl.pos[0] + rr * Math.sin(b) * Math.cos(a), fl.pos[1] + rr * Math.cos(b),
+                fl.pos[2] + rr * Math.sin(b) * Math.sin(a)], fl.pos, r() < 0.55 ? C.pink : C.lav,
+                1.45 + r() * 0.7, 0.70 + fl.order * 0.22, 6, fl.order);
+            }
+          }
+        });
+
+        // 7b. 不添加星形装饰或无关漂浮物；保留纯植物主体与黑色负空间。
+
+        // 8. 顶生花内的白色线条眼睛（外廓 + 不完整虹膜弧 + 小型瞳孔环）
+        // 保留原有 EyeParticle 类别与 group 映射，眨眼状态机和摄像头交互完全不变。
+        const { x: ex, y: ey, z: ez0 } = this.eyeCenter, ez = ez0 + 0.06;
+        const eyeW = 0.255;
+        const eyeH = 0.108;
+        const eyeWhite = [1.0, 0.996, 0.992];
+
+        // 外眼廓：上下两条柔和杏仁曲线，线条纤细且略带自然不对称。
+        for (let i = 0; i < 210; i++) {
+          const u = (i / 209) * 2 - 1;
+          const arch = Math.pow(Math.max(0, 1 - u * u), 0.72);
+          const asym = 0.006 * Math.sin((u + 0.2) * Math.PI);
+          const upperY = ey + arch * eyeH + u * 0.010 + asym;
+          const lowerY = ey - arch * eyeH * 0.82 + u * 0.008 - asym * 0.45;
+          const jitter = Math.sin(i * 0.37) * 0.0014;
+          push([ex + u * eyeW, upperY + jitter, ez + 0.008], [ex, ey, ez], eyeWhite, 1.65 + (i % 5) * 0.10, 1.0, 10, 0.0);
+          push([ex + u * eyeW, lowerY - jitter, ez + 0.007], [ex, ey, ez], eyeWhite, 1.45 + (i % 4) * 0.10, 1.0, 10, 0.0);
+        }
+
+        // 虹膜：三段不完整弧线，避免机械式完整同心圆。
+        const irisRadii = [0.074, 0.060, 0.046];
+        irisRadii.forEach((radius, ringIndex) => {
+          const count = 82 - ringIndex * 10;
+          for (let i = 0; i < count; i++) {
+            const t = i / (count - 1);
+            const angle = -Math.PI * 0.88 + t * Math.PI * 1.76 + ringIndex * 0.08;
+            const modulation = 1.0 + 0.035 * Math.sin(angle * 5.0 + ringIndex);
+            const x = ex + Math.cos(angle) * radius * modulation;
+            const y = ey + Math.sin(angle) * radius * modulation * 0.88;
+            push([x, y, ez + 0.010 + ringIndex * 0.001], [ex, ey, ez],
+              eyeWhite,
+              1.35 + r() * 0.45, 1.0, 10, 1.0);
+          }
+        });
+
+        // 放射状微纹理：短小、疏朗，像植物生长纹而非机械刻度。
+        for (let i = 0; i < 28; i++) {
+          const a = (i / 28) * Math.PI * 2 + 0.08 * Math.sin(i * 1.9);
+          const innerR = 0.080 + r() * 0.008;
+          const outerR = innerR + 0.012 + r() * 0.012;
+          for (let j = 0; j < 3; j++) {
+            const q = j / 2;
+            const rr = lerp(innerR, outerR, q);
+            push([ex + Math.cos(a) * rr, ey + Math.sin(a) * rr * 0.88, ez + 0.012],
+              [ex, ey, ez], eyeWhite, 1.15 + r() * 0.30, 1.0, 10, 2.0);
+          }
+        }
+
+        // 瞳孔环：保持小尺寸与中心负空间，不绘制实心黑色眼球。
+        for (let i = 0; i < 76; i++) {
+          const t = (i / 76) * Math.PI * 2;
+          const radius = 0.027 * (1.0 + 0.035 * Math.sin(t * 3.0));
+          push([ex + Math.cos(t) * radius, ey + Math.sin(t) * radius * 0.90, ez + 0.014],
+            [ex, ey, ez], eyeWhite, 1.55 + r() * 0.35, 1.0, 10, 3.0);
+        }
+
+        // 少量花粉般的外缘微粒，避免睫毛式尖刺。
+        for (let i = 0; i < 22; i++) {
+          const u = -0.78 + (i / 21) * 1.56;
+          const arch = Math.pow(Math.max(0, 1 - u * u), 0.72);
+          const x = ex + u * eyeW * 1.035;
+          const y = ey + arch * eyeH * 1.12 + u * 0.010;
+          push([x, y, ez + 0.006], [ex, ey, ez], eyeWhite, 1.1 + r() * 0.35, 1.0, 10, 1.0);
+        }
+
+        // 9. 稀疏飘散粒子
+        while (idx < N) push([0, 0, 0], [0, 0, 0], r() < 0.5 ? C.cyan : C.lav, 1.4 + r() * 1.0, 0, 9, 0);
+
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        geo.setAttribute('aScatterPos', new THREE.BufferAttribute(scatter, 3));
+        geo.setAttribute('aStartPos', new THREE.BufferAttribute(start, 3));
+        geo.setAttribute('aTargetColor', new THREE.BufferAttribute(col, 3));
+        geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+        geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+        geo.setAttribute('aAppear', new THREE.BufferAttribute(appear, 1));
+        geo.setAttribute('aCategory', new THREE.BufferAttribute(cat, 1));
+        geo.setAttribute('aGroup', new THREE.BufferAttribute(grp, 1));
+        return geo;
+      }
+
+      update(time, machine, hand, blink, params) {
+        const u = this.uniforms;
+        u.uTime.value = time; u.uSizeScale.value = params.size; u.uBrightness.value = params.brightness;
+        u.uBreathAmp.value = params.breathAmp; u.uBreathSpeed.value = params.breathSpeed; u.uMaxCount.value = params.count;
+        u.uColorProgress.value = machine.colorProgress; u.uSeedProgress.value = machine.seedProgress;
+        u.uGermProgress.value = machine.germinateProgress; u.uGrowProgress.value = machine.growProgress;
+        u.uBloomProgress.value = machine.bloomProgress; u.uEyeOpen.value = machine.eyeOpenProgress;
+        u.uBlink.value = machine.state === STATES.EYE_VIEW ? blink : 0; u.uDissolve.value = machine.dissolveProgress;
+        u.uRipple.value = clamp((machine.bloomProgress - 0.72) / 0.28);
+        const lerpRate = 0.18;
+        this.smoothHandX = lerp(this.smoothHandX, hand.x, lerpRate);
+        this.smoothHandY = lerp(this.smoothHandY, hand.y, lerpRate);
+        const wantInf = hand.present ? (params.handForce ?? 1.0) : 0.0;
+        this.smoothHandInf = lerp(this.smoothHandInf, wantInf, 0.12);
+        u.uHandPos.value.set(this.smoothHandX, this.smoothHandY);
+        u.uHandInfluence.value = this.smoothHandInf;
+      }
+    }
+
+    class UIController {
+      constructor() {
+        this.uiLayer = document.getElementById('ui-layer');
+        this.startOverlay = document.getElementById('start-overlay');
+        this.startStatus = document.getElementById('start-status');
+        this.btnCamera = document.getElementById('btn-start-camera');
+        this.btnDemo = document.getElementById('btn-start-demo');
+        this.btnPanel = document.getElementById('btn-panel');
+        this.btnClean = document.getElementById('btn-clean');
+        this.panel = document.getElementById('control-panel');
+        this.promptWrap = document.getElementById('prompt-wrap');
+        this.stageBadgeEl = document.getElementById('stage-badge');
+        this.promptEl = document.getElementById('prompt-text');
+        this.focusWrap = document.getElementById('focus-bar-wrap');
+        this.focusFill = document.getElementById('focus-bar-fill');
+        this.focusLabel = document.getElementById('focus-bar-label');
+        this.resultOverlay = document.getElementById('result-overlay');
+        this.resultTime = document.getElementById('result-time');
+        this.modeText = document.getElementById('mode-text');
+        this.btnRestore = document.getElementById('btn-restore-ui');
+        this.debugHud = document.getElementById('debug-hud');
+
+        try { this.params = { ...CONFIG.defaultParams, ...(JSON.parse(localStorage.getItem('gaze-farm-orchid-params-v2') || 'null') || {}) }; }
+        catch { this.params = { ...CONFIG.defaultParams }; }
+
+        const keys = ['count', 'size', 'brightness', 'breathAmp', 'breathSpeed', 'handForce'];
+        const syncUI = () => keys.forEach((k) => {
+          document.getElementById(`inp-${k}`).value = this.params[k];
+          document.getElementById(`val-${k}`).textContent = k === 'count' ? String(this.params[k]) : Number(this.params[k]).toFixed(2);
+        });
+        syncUI();
+        keys.forEach((k) => {
+          document.getElementById(`inp-${k}`).addEventListener('input', (e) => {
+            this.params[k] = Number(e.target.value);
+            document.getElementById(`val-${k}`).textContent = k === 'count' ? String(this.params[k]) : Number(this.params[k]).toFixed(2);
+            try { localStorage.setItem('gaze-farm-orchid-params-v2', JSON.stringify(this.params)); } catch {}
+          });
+        });
+        document.getElementById('btn-reset-params').addEventListener('click', () => {
+          this.params = { ...CONFIG.defaultParams }; syncUI();
+          try { localStorage.setItem('gaze-farm-orchid-params-v2', JSON.stringify(this.params)); } catch {}
+        });
+        this.btnPanel.addEventListener('click', () => this.panel.classList.toggle('hidden'));
+        this.btnClean.addEventListener('click', () => this.toggleClean());
+        this.btnRestore.addEventListener('click', () => this.toggleClean(false));
+        this.btnHand = document.getElementById('btn-hand');
+        if (this.btnHand) {
+          this.btnHand.addEventListener('click', () => {
+            hands.showSkel = !hands.showSkel;
+            if (!hands.showSkel && hands.skelCtx) hands.skelCtx.clearRect(0, 0, skelCanvas.width, skelCanvas.height);
+          });
+        }
+        window.addEventListener('keydown', (e) => { if (e.key === 'h' || e.key === 'H') this.toggleClean(); });
+      }
+      toggleClean(force) {
+        const hide = typeof force === 'boolean' ? force : !this.uiLayer.classList.contains('ui-hidden');
+        this.uiLayer.classList.toggle('ui-hidden', hide);
+        this.btnRestore.classList.toggle('hidden', !hide);
+        const skel = document.getElementById('skel-canvas');
+        if (skel) skel.style.visibility = hide ? 'hidden' : '';
+      }
+      hideStart() {
+        this.uiLayer.classList.remove('prestart');
+        this.startOverlay.classList.add('hidden');
+      }
+      setStatus(msg) { this.startStatus.textContent = msg; }
+      update(machine, hand, blink, debugEnabled) {
+        const cameraMode = hand.source === 'camera';
+        this.modeText.textContent = cameraMode
+          ? (hand.present ? '摄像头 · 手部追踪' : '摄像头 · 等待手部')
+          : '鼠标演示 · 手部模拟';
+        const stageLabels = {
+          READY: '01 · 感应',
+          WAIT_PALM: '02 · 唤醒',
+          SEED: '03 · 聚拢',
+          SEED_READY: '04 · 蓄势',
+          GERMINATE: '05 · 破壳',
+          GROW: '06 · 生长',
+          BLOOM: '07 · 绽放',
+          OBSERVE: '08 · 观花',
+          EYE_OPEN: '09 · 睁眼',
+          EYE_VIEW: '10 · 对视',
+          DISSOLVE: '11 · 消散',
+          RESULT: '12 · 结语',
+        };
+        if (machine.prompt || stageLabels[machine.state]) {
+          this.promptWrap.classList.remove('hidden');
+          this.stageBadgeEl.textContent = stageLabels[machine.state] || '';
+          this.promptEl.textContent = machine.prompt || '';
+        } else {
+          this.promptWrap.classList.add('hidden');
+        }
+        if (machine.focusBar.visible) {
+          this.focusWrap.classList.remove('hidden');
+          this.focusFill.style.width = `${Math.round(machine.focusBar.value * 100)}%`;
+          this.focusLabel.textContent = machine.focusBar.label;
+        } else this.focusWrap.classList.add('hidden');
+        if (machine.state === STATES.RESULT) {
+          this.resultTime.textContent = `你已专注 ${formatMMSS(machine.focusElapsed)}`;
+          this.resultOverlay.classList.remove('hidden');
+        } else this.resultOverlay.classList.add('hidden');
+        if (debugEnabled) {
+          this.debugHud.classList.remove('hidden');
+          this.debugHud.textContent =
+            `STATE: ${machine.state} (${machine.stateTime.toFixed(1)}s)\n` +
+            `INPUT: ${hand.source} present=${hand.present} open=${hand.openness.toFixed(2)} isOpen=${hand.isOpen} isFist=${hand.isFist}\n` +
+            `BLINK: ${blink.toFixed(2)} | FOCUS: ${formatMMSS(machine.focusElapsed)}`;
+        }
+      }
+    }
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const debugEnabled = urlParams.has('debug');
+    const cleanStart = urlParams.has('clean');
+    const forceState = urlParams.get('force');
+    const forceProg = parseFloat(urlParams.get('p') || '0.5');
+    const autostart = urlParams.get('autostart');
+
+    const canvas = document.getElementById('scene-canvas');
+    const video = document.getElementById('webcam-video');
+    const skelCanvas = document.getElementById('skel-canvas');
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true, powerPreference: 'high-performance' });
+    renderer.setClearColor(0x000000, 0);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+
+    const scene = new THREE.Scene();
+    const orchid = new OrchidGarden();
+    const garden = new ParticleGarden();
+    adaptLegacyGarden(garden, orchid);
+    scene.add(garden.points);
+    scene.add(orchid.depthPoints);
+    scene.add(orchid.colorPoints);
+    orchid.setViewport(renderer.domElement.height, CONFIG.camera.fov);
+
+    const followCam = new FollowCamera(window.innerWidth, window.innerHeight, orchid.eyeCenter.y);
+    const machine = new GazeFarmMachine();
+    const pointer = new PointerInput(canvas);
+    const hands = new HandInput(video, skelCanvas);
+    const face = new FaceInput(video);
+    const autoBlink = new AutoBlink();
+    const ui = new UIController();
+    document.getElementById('btn-restart').addEventListener('click', () => machine.reset(false));
+
+    let inputMode = 'none';
+    skelCanvas.width = window.innerWidth;
+    skelCanvas.height = window.innerHeight;
+    hands.showSkel = true;
+    if (cleanStart) ui.toggleClean(true);
+    if (forceState) { machine.forceState(forceState, forceProg); ui.hideStart(); inputMode = 'pointer'; pointer.enable(); }
+
+    async function startCamera() {
+      ui.setStatus('正在请求摄像头权限...');
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('当前环境不支持 getUserMedia（请使用 localhost 或 HTTPS）');
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }, audio: false });
+        video.srcObject = stream; await video.play();
+      } catch (err) {
+        ui.setStatus(`摄像头启动失败：${err?.message || err}。可重试或点击“鼠标演示”。`); return;
+      }
+      ui.setStatus('摄像头已就绪，正在加载手势识别模型...');
+      try {
+        await hands.init(); face.init().catch(() => {}); pointer.disable(); inputMode = 'camera'; ui.hideStart();
+      } catch (err) {
+        console.warn('MediaPipe 初始化失败，自动回退鼠标演示:', err);
+        pointer.enable(); inputMode = 'pointer';
+        ui.setStatus(`手势模型加载失败（${err?.message || err}），已切换至“鼠标演示”。`);
+        setTimeout(() => ui.hideStart(), 1400);
+      }
+    }
+    function startDemo() { pointer.enable(); inputMode = 'pointer'; ui.hideStart(); }
+    ui.btnCamera.addEventListener('click', startCamera);
+    ui.btnDemo.addEventListener('click', startDemo);
+    if (autostart === 'camera') startCamera();
+    else if (autostart === 'demo') startDemo();
+
+    window.addEventListener('resize', () => {
+      const w = window.innerWidth, h = window.innerHeight;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5)); renderer.setSize(w, h);
+      garden.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, 1.5);
+      orchid.setViewport(renderer.domElement.height, CONFIG.camera.fov);
+      followCam.resize(w, h);
+      skelCanvas.width = w; skelCanvas.height = h;
+    });
+
+    let lastTime = performance.now();
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastTime) / 1000); lastTime = now;
+      const handState = inputMode === 'camera' ? hands.update(now) : pointer.getState();
+      let blink = 0;
+      if (inputMode === 'camera') {
+        blink = face.ready ? face.update(now) : autoBlink.sample(now, machine.state === STATES.EYE_VIEW);
+      } else {
+        blink = autoBlink.sample(now, machine.state === STATES.EYE_VIEW);
+      }
+      if (!forceState) machine.update(dt, handState);
+      followCam.update(dt, machine, orchid.getGrowthTipY(machine.growProgress), handState);
+      garden.update(now / 1000, machine, handState, blink, ui.params);
+      orchid.update(now / 1000, machine, handState, blink, ui.params, followCam.currentDistance);
+      syncLegacyEye(garden, orchid, now / 1000, ui.params);
+      ui.update(machine, handState, blink, debugEnabled);
+      if (inputMode === 'pointer' && hands.showSkel && hands.skelCtx) {
+        const ctx = hands.skelCtx;
+        ctx.clearRect(0, 0, skelCanvas.width, skelCanvas.height);
+        if (handState.present) {
+          const px = handState.x * skelCanvas.width;
+          const py = handState.y * skelCanvas.height;
+          const rOuter = handState.isOpen ? 30 : handState.isFist ? 14 : 22;
+          const strokeCol = handState.isFist ? 'rgba(201, 184, 255, 0.85)' : handState.isOpen ? 'rgba(70, 214, 164, 0.85)' : 'rgba(255, 244, 220, 0.55)';
+          const grad = ctx.createRadialGradient(px, py, 2, px, py, rOuter * 1.8);
+          grad.addColorStop(0, handState.isFist ? 'rgba(201, 184, 255, 0.28)' : 'rgba(70, 214, 164, 0.26)');
+          grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath(); ctx.arc(px, py, rOuter * 1.8, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = strokeCol; ctx.lineWidth = 1.8;
+          ctx.beginPath(); ctx.arc(px, py, rOuter, 0, Math.PI * 2); ctx.stroke();
+          ctx.fillStyle = strokeCol;
+          ctx.beginPath(); ctx.arc(px, py, 3.2, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      renderer.render(scene, followCam.camera);
+    }
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
